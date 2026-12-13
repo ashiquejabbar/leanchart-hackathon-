@@ -13,7 +13,7 @@ const b = await webkit.launch();
   const ctx = await b.newContext({ viewport: { width: 1400, height: 900 } });
   const p = await ctx.newPage();
   const errs = []; p.on('pageerror', (e) => errs.push(String(e)));
-  await p.goto('http://localhost:5173/demo/');
+  await p.goto('http://localhost:5173/demo/?source=BTCUSD');
   await p.waitForFunction(() => /history: \d+ bars/.test(document.getElementById('log').innerText), null, { timeout: 15000 });
   await p.waitForTimeout(800);
   const box = await p.locator('#chart canvas').first().boundingBox();

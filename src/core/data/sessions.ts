@@ -27,6 +27,8 @@ export interface SessionCalendarOptions {
 export interface SessionCalendar extends Calendar {
   /** The session containing t, or null when the market is closed. */
   sessionAt(t: Ms): { start: Ms; end: Ms } | null;
+  /** Close time of the bar keyed k: at most the session close. */
+  barEnd(k: Ms, tf: Timeframe): Ms;
   /** Bars of this timeframe in an average year (for annualizing statistics). */
   slotsPerYear(tf: Timeframe): number;
 }
@@ -129,6 +131,11 @@ export function sessionCalendar(o: SessionCalendarOptions): SessionCalendar {
         s = nextSession(s.start);
       }
       return n;
+    },
+    barEnd(k: Ms, tf: Timeframe): Ms {
+      const s = sessionAt(k);
+      if (!s) return k + tfMs(tf);
+      return intraday(tf) ? Math.min(k + tfMs(tf), s.end) : s.end;
     },
     slotsPerYear(tf: Timeframe): number {
       const ref = Date.UTC(2024, 0, 7);  // a plain week (no DST change in most zones)

@@ -39,6 +39,7 @@ The demo can also switch to the real public Binance stream (no API key).
 | `spikes/bench.html` | Spikes S1/S2: Canvas vs SVG, direct paths vs Path2D |
 | `spikes/webkit-check.mjs` | Spike S3: the browser proofs in WebKit (Playwright), desktop and a 2× touch phone |
 | `spikes/analyze-binance.ts` | Spike S4: 20 minutes of the real Binance feed replayed through the reconciler |
+| `spikes/lab-audit.mjs` | Clicks every test-lab control (chaos, faults, proofs) and prints what the page shows after each; pass a source key, e.g. `BTCUSD` |
 
 ## Use it
 
@@ -184,5 +185,14 @@ lists every design error the build exposed and how it was fixed.
   The API is `chart.setMeasure(range)`, `getMeasure()` and `rangeStats(range)`, plus the `rangeSelect` event.
 - **Session calendars:** `createChart(el, { calendar: 'us-equities' | 'fx-24x5' | sessionCalendar({...}) })`.
 - **Keyboard:** `?` opens the shortcut sheet; the first keyboard focus shows a hint. The range result is announced.
-- **Tests:** 71 Node tests, including the real-feed replay. Browser tests run with `npm run test:browser`:
+- **Infinite history:** `needHistory` with a static loading strip at the left edge.
+- **Tests:** 75 Node tests, including the real-feed replay. Browser tests run with `npm run test:browser`:
   WebKit proofs, inspector flows and pixel diffs. These need `node demo/server.mjs` running.
+
+## Real data (Twelve Data)
+
+1. Copy `.env.example` to `.env` and set `TWELVEDATA_API_KEY` (the client's key). `.env` is gitignored.
+2. Run `node demo/server.mjs` and pick a *(real · Twelve Data)* source in the demo: BTC/USD, ETH/USD or AAPL.
+
+The key is used only by the server, which proxies allowlisted symbols. It never reaches the browser. With no key,
+the mock and Binance sources still work. `node spikes/twelvedata-check.mjs` runs the end-to-end check.

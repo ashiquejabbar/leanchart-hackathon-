@@ -65,6 +65,8 @@ export interface Frame {
   help: boolean;
   /** One-line hint (e.g. 'Press ? for keyboard shortcuts' on the first keyboard focus). */
   hint: string;
+  /** needHistory was emitted and the older bars have not arrived yet (§9.8 'fetching older history'). */
+  loadingOlder: boolean;
   fmt: Formatter; tz: TzReader;
   /** Text width in CSS px for a CSS-px font string. */
   measure: (text: string, font: string) => number;
@@ -91,7 +93,9 @@ export function buildBase(dl: DisplayList, f: Frame, hits: Hit[]): void {
   hits.push({ id: 'price-axis', x: f.plotW, y: 0, w: f.axisW, h: f.plotH });
   hits.push({ id: 'time-axis', x: 0, y: f.plotH, w: f.plotW, h: f.timeH });
 
-  if (f.state !== 'ready' || !f.price || !f.main) { stateLayer(dl, f, hits); axesFrame(dl, f); return; }
+  // An error over data already on screen keeps that data visible, dimmed: the user still sees what they had (§9.8).
+  const veiled = f.state === 'error' && !!f.price && !!f.main && f.main.store.n > 0;
+  if (!f.price || !f.main || (f.state !== 'ready' && !veiled)) { stateLayer(dl, f, hits); axesFrame(dl, f); return; }
 
   // grid
   priceTicks(f.price.min, f.price.max, Math.max(2, Math.floor(f.plotH / 48)), f.ticks);
@@ -109,6 +113,7 @@ export function buildBase(dl: DisplayList, f: Frame, hits: Hit[]): void {
     dl.alpha(1);
   }
   gapLayer(dl, f);
+  if (f.loadingOlder && f.i0 === 0) olderStrip(dl, f);
   for (const s of f.series) if (s.type === 'candles' && s.volume) volumeLayer(dl, f, s);
   for (const s of f.series) {
     if (s.type === 'candles') candleLayer(dl, f, s);
@@ -119,6 +124,27 @@ export function buildBase(dl: DisplayList, f: Frame, hits: Hit[]): void {
   axesFrame(dl, f);
   priceAxis(dl, f, hits);
   timeAxis(dl, f);
+  if (veiled) {
+    dl.fill(withAlpha(f.theme.bg, 0.72)); dl.rect(0, 0, W, H);
+    errorCard(dl, f, hits);
+  }
+}
+
+/**
+ * Older history on its way: skeleton candles in the muted token left of the oldest bar. Static on
+ * purpose (no animation loop), so an idle chart still draws zero frames and reduced motion holds.
+ */
+function olderStrip(dl: DisplayList, f: Frame): void {
+  const d = f.dpr, sp = Math.max(6, f.view.s), right = x0(f, 0) - f.view.s / 2;
+  if (right <= 2) return;
+  const left = Math.max(0, right - 64);
+  dl.fill(withAlpha(f.theme.muted, 0.06)); dl.rect(left * d, 0, (right - left) * d, f.plotH * d);
+  dl.fill(withAlpha(f.theme.muted, 0.22));
+  const mid = f.plotH * 0.45, bw = Math.max(2, sp * 0.6);
+  for (let k = 1, x = right - sp / 2; x > left + bw && k <= 6; k++, x -= sp) {
+    const h = f.plotH * (0.06 + ((k * 37) % 9) / 90);
+    dl.rect((x - bw / 2) * d, (mid - h / 2 + ((k * 23) % 7) * 3) * d, bw * d, h * d);
+  }
 }
 
 /** Merge-walk: calls fn(slot, barIndex) for every visible slot where the series has a bar. O(visible). */
@@ -272,7 +298,7 @@ function candleLayer(dl: DisplayList, f: Frame, s: FrameSeries): void {
 
 function circle(dl: DisplayList, cx: number, cy: number, r: number): void {
   dl.begin();
-  const n = 10;
+  const n = Math.max(10, Math.min(48, Math.round(r * 1.2))); // small dots stay cheap; big rings stay round
   for (let k = 0; k <= n; k++) {
     const a = (k / n) * Math.PI * 2, x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
     if (k === 0) dl.move(x, y); else dl.line(x, y);
@@ -314,10 +340,12 @@ function axesFrame(dl: DisplayList, f: Frame): void {
 
 function priceAxis(dl: DisplayList, f: Frame, hits: Hit[]): void {
   const d = f.dpr, X = (f.plotW + 7) * d;
+  const lm = f.main, lastY = lm && lm.store.n ? Math.min(f.plotH - 9, Math.max(9, yP(f, lm.store.c[lm.store.n - 1]))) : -1e9;
   dl.font(font(f, 11)); dl.fill(f.theme.muted);
   for (const p of f.ticks) {
     const y = yP(f, p);
     if (y < 30 || y > f.plotH - 8) continue; // the top 30 px belong to the mode badge
+    if (Math.abs(y - lastY) < 15) continue;  // the last-price tag owns its row
     dl.text(f.fmt.price(p, f.decimals), X, y * d, 0, 1);
   }
   // Last-price label (and the 'No updates' badge, Differentiator A)
@@ -379,16 +407,25 @@ function stateLayer(dl: DisplayList, f: Frame, hits: Hit[]): void {
     dl.text(`No data for ${f.symbol ? f.symbol + ' · ' : ''}${f.tf}`, cx, cy, 1, 1);
     return;
   }
-  // error
+  errorCard(dl, f, hits);
+}
+
+function errorCard(dl: DisplayList, f: Frame, hits: Hit[]): void {
+  const d = f.dpr, cx = (f.plotW / 2) * d;
   const msg = f.errorMessage || 'Could not load data';
-  const w = Math.min(f.plotW - 24, Math.max(220, f.measure(msg, cssFont(f, 12)) + 32)), h = f.canRetry ? 86 : 56;
+  const w = Math.min(f.plotW - 24, Math.max(240, f.measure(msg, cssFont(f, 12.5, 600)) + 40)), h = f.canRetry ? 118 : 78;
   const bx = (f.plotW - w) / 2, by = (f.plotH - h) / 2;
-  dl.fill(f.theme.panel); dl.rrect(bx * d, by * d, w * d, h * d, 6 * d);
-  dl.stroke(f.theme.panelBorder, Math.max(1, d)); dl.srrect(bx * d + 0.5, by * d + 0.5, w * d - 1, h * d - 1, 6 * d);
-  dl.font(font(f, 12, 600)); dl.fill(f.theme.text); dl.text(msg, cx, (by + 24) * d, 1, 1);
+  dl.fill(f.theme.bg); dl.rrect(bx * d, by * d, w * d, h * d, 8 * d);      // opaque: nothing shows through the text
+  dl.fill(f.theme.panel); dl.rrect(bx * d, by * d, w * d, h * d, 8 * d);
+  dl.stroke(f.theme.panelBorder, Math.max(1, d)); dl.srrect(bx * d + 0.5, by * d + 0.5, w * d - 1, h * d - 1, 8 * d);
+  // warning mark: a ring in the down colour with an exclamation point
+  const iy = (by + 24) * d, r = 10 * d;
+  dl.fill(withAlpha(f.theme.down, 0.14)); circle(dl, cx, iy, r); dl.fillPath();
+  dl.font(font(f, 13, 700)); dl.fill(f.theme.down); dl.text('!', cx, iy + 0.5 * d, 1, 1);
+  dl.font(font(f, 12.5, 600)); dl.fill(f.theme.text); dl.text(msg, cx, (by + 50) * d, 1, 1);
   if (f.canRetry) {
-    const rw = 88, rx = f.plotW / 2 - rw / 2, ry = by + 44;
-    dl.fill(f.theme.accent); dl.rrect(rx * d, ry * d, rw * d, 30 * d, 4 * d);
+    const rw = 96, rx = f.plotW / 2 - rw / 2, ry = by + 72;
+    dl.fill(f.theme.accent); dl.rrect(rx * d, ry * d, rw * d, 30 * d, 6 * d);
     dl.font(font(f, 12, 600)); dl.fill('#FFFFFF'); dl.text('Retry', cx, (ry + 15) * d, 1, 1);
     hits.unshift({ id: 'retry', x: rx - 4, y: ry - 7, w: rw + 8, h: 44 });
   }
@@ -588,15 +625,18 @@ function legend(dl: DisplayList, f: Frame, slot: number): number {
     ];
     const prev = j > 0 ? st.c[j - 1] : st.o[j];
     const ch = st.c[j] - prev;
-    const tail: Array<[string, string, number]> = [
-      ['Vol', f.theme.muted, 400], [f.fmt.volume(st.v[j]), f.theme.text, 400],
-      [`${ch >= 0 ? '+' : ''}${f.fmt.price(ch, f.decimals)} (${f.fmt.pct(prev ? (ch / prev) * 100 : 0)})`, col, 400],
-    ];
-    if (compact) { lines.push(ohlc, tail); } else runs.push(...ohlc, ...tail);
-    // provenance chip + honesty notes (A) and clip note (B)
+    const vol: Array<[string, string, number]> = m.volume ? [['Vol', f.theme.muted, 400], [f.fmt.volume(st.v[j]), f.theme.text, 400]] : [];
+    const change: [string, string, number] = [`${ch > 0 ? '+' : ''}${f.fmt.price(ch, f.decimals)} (${f.fmt.pct(prev ? (ch / prev) * 100 : 0)})`, col, 600];
+    // provenance chip (A) sits on the first line, after the change
     const fl = st.f[j];
     const chip = fl & F_REVISED ? 'Corrected' : fl & F_UNCONFIRMED ? 'Unconfirmed' : fl & F_BACKFILL ? 'Backfilled' : fl & F_LIVE ? 'Live' : fl & F_HISTORY ? 'History' : '';
-    if (chip) notes.push([chip, f.theme.accent, 600]);
+    const chipRun: Array<[string, string, number]> = chip ? [[chip, f.theme.accent, 600]] : [];
+    if (compact) {
+      // narrow plots: short lines that stay clear of the ruler button
+      runs.push(change, ...chipRun);
+      lines.push(ohlc.slice(0, 4), [...ohlc.slice(4), ...vol]);
+    } else runs.push(...ohlc, ...vol, change, ...chipRun);
+    // honesty notes (A) and clip notes (B)
     const top = Math.max(st.o[j], st.c[j]), bot = Math.min(st.o[j], st.c[j]);
     if (st.h[j] - top > f.clipT) notes.push([`High clipped · true high ${f.fmt.price(st.h[j], f.decimals)}`, f.theme.text, 400]);
     if (bot - st.l[j] > f.clipT) notes.push([`Low clipped · true low ${f.fmt.price(st.l[j], f.decimals)}`, f.theme.text, 400]);

@@ -266,8 +266,12 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
   if (autoSize && typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver((entries) => {
       const e = entries[entries.length - 1];
-      const box = e.devicePixelContentBoxSize?.[0];
-      applySize(e.contentRect.width, e.contentRect.height, box ? box.inlineSize : undefined, box ? box.blockSize : undefined);
+      const box = e.devicePixelContentBoxSize?.[0], dpr = win.devicePixelRatio || 1;
+      const { width: w, height: h } = e.contentRect;
+      // Exact device pixels when the browser reports them, but only if they agree with CSS size x DPR:
+      // DPR emulation (DevTools, Playwright) reports 1x boxes at DPR 2, which would render soft at 1x.
+      const exact = !!box && Math.abs(box.inlineSize - w * dpr) <= 1.5 && Math.abs(box.blockSize - h * dpr) <= 1.5;
+      applySize(w, h, exact ? box.inlineSize : undefined, exact ? box.blockSize : undefined);
     });
     try { ro.observe(root, { box: 'device-pixel-content-box' }); } catch { ro.observe(root); }
     reg.add('observer', () => ro.disconnect());

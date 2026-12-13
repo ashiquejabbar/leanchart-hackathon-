@@ -1,7 +1,7 @@
 // Demo host app. Uses only the public API (the same thing a client integration would write).
 // Owns the socket (ADR-004), the reconnect protocol (§6.7), backfill on gap events, and a seeded chaos layer.
-import { createChart, createCore, schedulerStats } from '../src/index.ts';
-import type { Bar, BarEvent, ChartApi, SeriesApi, Timeframe } from '../src/index.ts';
+import { createChart, createCore, schedulerStats, usEquities } from '../src/index.ts';
+import type { Bar, Calendar, LiveEvent, ChartApi, SeriesApi, Timeframe } from '../src/index.ts';
 
 const MIN = 60_000;
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -12,9 +12,17 @@ interface Source {
   emptyIntervals: 'gap' | 'noTrades';
   rest(from: number, to: number, limit: number): Promise<Bar[]>;
   wsUrl(): string;
-  parse(raw: unknown): BarEvent | 'hb' | null;
+  parse(raw: unknown): LiveEvent | 'hb' | null;
   note: string;
+  /** Real exchange data: the mock-only admin buttons do nothing. */
+  real?: boolean;
+  /** Twelve Data: history comes as the latest N bars, ticks build the forming bar. */
+  td?: boolean;
+  volume?: boolean;
+  calendar?: 'us-equities';
 }
+
+const calendarOf = (s: Source): Calendar | undefined => (s.calendar === 'us-equities' ? usEquities() : undefined);
 
 const mock = (sym: string, emptyIntervals: 'gap' | 'noTrades', note: string): Source => ({
   key: sym, label: `${sym} (local mock)`, symbol: sym, emptyIntervals, note,
@@ -33,7 +41,7 @@ const mock = (sym: string, emptyIntervals: 'gap' | 'noTrades', note: string): So
 });
 
 const binance: Source = {
-  key: 'BINANCE', label: 'BTCUSDT (real Binance stream)', symbol: 'BTCUSDT', emptyIntervals: 'gap',
+  key: 'BINANCE', label: 'BTCUSDT (real Binance stream)', symbol: 'BTCUSDT', emptyIntervals: 'gap', real: true,
   note: 'Public market data, no API key. No application heartbeat, so staleness falls back to event silence.',
   async rest(from, to, limit) {
     const u = `https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime=${Math.floor(from)}&endTime=${Math.floor(to)}&limit=${Math.min(1000, limit)}`;
@@ -50,12 +58,119 @@ const binance: Source = {
   },
 };
 
+// Twelve Data through the demo server: the API key never reaches this page. Live data are price
+// ticks (whole-second timestamps, no size, repeats); the chart folds them into the forming bar, and
+// each minute is verified against the official 1-minute bar once it leaves the live window.
+const twelve = (symbol: string, label: string, note: string, extra: Partial<Source> = {}): Source => ({
+  key: 'TD:' + symbol, label: `${label} (real · Twelve Data)`, symbol, emptyIntervals: 'gap', real: true, td: true, note, volume: false, ...extra,
+  async rest(from, to, limit) {
+    const r = await fetch(`/api/td/klines?symbol=${encodeURIComponent(symbol)}&from=${Math.floor(from)}&to=${Math.floor(to)}&limit=${limit}`);
+    if (!r.ok) throw new Error(`Twelve Data history failed (${r.status}): ${((await r.json().catch(() => ({}))) as { error?: string }).error ?? ''}`);
+    return r.json();
+  },
+  wsUrl: () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws-td?symbols=${encodeURIComponent(symbol)}`,
+  parse(m) {
+    const x = m as { e: string; t: number; p: number; s: string };
+    if (x.e === 'hb') return 'hb';
+    if (x.e !== 'trade' || x.s !== symbol) return null;
+    return { kind: 'trade', t: x.t, price: x.p, qty: 0 };
+  },
+});
+
 const SOURCES: Record<string, Source> = {
-  BTCUSD: mock('BTCUSD', 'gap', 'Liquid 24/7 market. Includes a 40-minute exchange maintenance window 2 days ago (confirmed empty).'),
-  ETHUSD: mock('ETHUSD', 'gap', 'Liquid 24/7 market.'),
-  ILLIQ: mock('ILLIQ', 'noTrades', "Illiquid: most minutes have no trades. emptyIntervals 'noTrades' means no false gap bands."),
+  // real market data first
+  'TD:BTC/USD': twelve('BTC/USD', 'BTC/USD', 'Real data from Twelve Data. Live price ticks build the forming bar; each closed minute is checked against the official bar (gap events, reason verify).'),
+  'TD:ETH/USD': twelve('ETH/USD', 'ETH/USD', 'Real data from Twelve Data, price ticks only (no volume for crypto).'),
+  'TD:AAPL': twelve('AAPL', 'AAPL', 'Real NASDAQ data on the us-equities session calendar: nights and weekends take no room and are not gaps. Live ticks only during 09:30-16:00 New York.', { volume: true, calendar: 'us-equities' }),
   BINANCE: binance,
+  // the simulated exchange: deterministic, and the admin buttons (bad tick, correction, outage) work on it
+  BTCUSD: mock('BTCUSD', 'gap', 'Simulated 24/7 market. Includes a 40-minute exchange maintenance window 2 days ago (confirmed empty).'),
+  ETHUSD: mock('ETHUSD', 'gap', 'Simulated 24/7 market.'),
+  ILLIQ: mock('ILLIQ', 'noTrades', "Simulated illiquid market: most minutes have no trades. emptyIntervals 'noTrades' means no false gap bands."),
 };
+
+// How each source looks in the market picker (symbol, plain name, where the data come from, short facts).
+const PICK: Record<string, { sym: string; name: string; via: string; tags: string[]; mark: string; hue: number }> = {
+  'TD:BTC/USD': { sym: 'BTC/USD', name: 'Bitcoin', via: 'Twelve Data', tags: ['24/7', 'ticks'], mark: 'BTC', hue: 32 },
+  'TD:ETH/USD': { sym: 'ETH/USD', name: 'Ether', via: 'Twelve Data', tags: ['24/7', 'no volume'], mark: 'ETH', hue: 230 },
+  'TD:AAPL': { sym: 'AAPL', name: 'Apple Inc.', via: 'Twelve Data', tags: ['NASDAQ hours'], mark: 'AA', hue: 210 },
+  BINANCE: { sym: 'BTCUSDT', name: 'Bitcoin / Tether', via: 'Binance', tags: ['24/7', 'public'], mark: 'BTC', hue: 45 },
+  BTCUSD: { sym: 'BTCUSD', name: 'Bitcoin', via: 'Local exchange', tags: ['outage window'], mark: 'BT', hue: 265 },
+  ETHUSD: { sym: 'ETHUSD', name: 'Ether', via: 'Local exchange', tags: ['24/7'], mark: 'ET', hue: 265 },
+  ILLIQ: { sym: 'ILLIQ', name: 'Illiquid market', via: 'Local exchange', tags: ['sparse trades'], mark: 'IL', hue: 265 },
+};
+const CHEV = '<svg class="chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+const TICK = '<svg class="tick" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+const avatar = (m: { mark: string; hue: number }) => `<span class="av" aria-hidden="true" style="--hue:${m.hue}">${esc(m.mark)}</span>`;
+
+/** A listbox popover over the hidden <select>: the select keeps the value and fires 'change'. */
+function marketPicker(sel: HTMLSelectElement): void {
+  const btn = $<HTMLButtonElement>('pick-btn'), pop = $('pick-pop'), list = $('pick-list');
+  const keys = [...sel.options].map((o) => o.value);
+  const meta = (k: string) => PICK[k] ?? { sym: SOURCES[k].symbol, name: SOURCES[k].label, via: '', tags: [], mark: SOURCES[k].symbol.slice(0, 2), hue: 220 };
+  let active = 0;
+  const groups: Array<[string, string, boolean]> = [['Real market data', 'live from the venue', true], ['Simulated exchange', 'edge-case lab', false]];
+  list.innerHTML = groups.map(([title, hint, real]) => {
+    const ks = keys.filter((k) => !!SOURCES[k].real === real);
+    if (!ks.length) return '';
+    return `<div class="grp" role="presentation">${title}<i>${hint}</i></div>` + ks.map((k) => {
+      const m = meta(k);
+      return `<div class="opt" role="option" id="opt-${keys.indexOf(k)}" data-key="${esc(k)}" aria-selected="false">${avatar(m)}` +
+        `<span class="txt"><span class="sym">${esc(m.sym)}</span><span class="sub">${esc(m.name)}${m.via ? ' · ' + esc(m.via) : ''}</span></span>` +
+        `<span class="tags">${m.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</span>${TICK}</div>`;
+    }).join('');
+  }).join('') + '<div class="pick-foot" role="presentation">Real sources go through the demo server; the API key never reaches this page.</div>';
+  const opts = [...list.querySelectorAll<HTMLElement>('[role=option]')];
+  const paint = () => {
+    const m = meta(sel.value);
+    btn.innerHTML = `${avatar(m)}<span class="txt"><span class="sym">${esc(m.sym)}</span><span class="sub">${esc(m.name)}${m.via ? ' · ' + esc(m.via) : ''}</span></span>${CHEV}`;
+    btn.setAttribute('aria-label', `Market: ${m.sym}, ${m.name}${m.via ? ', ' + m.via : ''}. Change market`);
+    for (const o of opts) o.setAttribute('aria-selected', String(o.dataset.key === sel.value));
+  };
+  const setActive = (i: number) => {
+    active = (i + opts.length) % opts.length;
+    opts.forEach((o, j) => o.classList.toggle('active', j === active));
+    list.setAttribute('aria-activedescendant', opts[active].id);
+    opts[active].scrollIntoView({ block: 'nearest' });
+  };
+  const open = () => {
+    pop.hidden = false; btn.setAttribute('aria-expanded', 'true');
+    setActive(Math.max(0, opts.findIndex((o) => o.dataset.key === sel.value)));
+    list.focus();
+  };
+  const close = (refocus = true) => {
+    if (pop.hidden) return;
+    pop.hidden = true; btn.setAttribute('aria-expanded', 'false');
+    if (refocus) btn.focus();
+  };
+  const choose = (i: number) => {
+    const k = opts[i].dataset.key!;
+    close();
+    if (k !== sel.value) { sel.value = k; paint(); sel.dispatchEvent(new Event('change')); }
+  };
+  btn.addEventListener('click', () => (pop.hidden ? open() : close()));
+  btn.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(); } });
+  list.addEventListener('keydown', (e) => {
+    const k = e.key;
+    if (k === 'ArrowDown') setActive(active + 1);
+    else if (k === 'ArrowUp') setActive(active - 1);
+    else if (k === 'Home') setActive(0);
+    else if (k === 'End') setActive(opts.length - 1);
+    else if (k === 'Enter' || k === ' ') choose(active);
+    else if (k === 'Escape') close();
+    else if (k === 'Tab') { close(false); return; }
+    else return;
+    e.preventDefault();
+  });
+  opts.forEach((o, i) => {
+    o.addEventListener('pointermove', () => { if (active !== i) setActive(i); });
+    o.addEventListener('click', () => choose(i));
+  });
+  document.addEventListener('pointerdown', (e) => { if (!pop.hidden && !(e.target as Element).closest('.picker')) close(false); });
+  sel.addEventListener('change', paint);
+  paint();
+}
 
 // ------------------------------------------------------------------ chaos: the library's own seeded layer (debug.chaos)
 const chaosOpts = { dup: 0, reorder: 0, windowMs: 5000, drop: 0, seed: 1 };
@@ -66,7 +181,7 @@ function applyChaos(): void {
 }
 
 // ------------------------------------------------------------------ app state
-type LogEntry = { k: 'h'; bars: Bar[]; opts: Parameters<SeriesApi['setHistory']>[1] } | { k: 'e'; e: BarEvent } | { k: 'status'; s: 'reconnecting' };
+type LogEntry = { k: 'h'; bars: Bar[]; opts: Parameters<SeriesApi['setHistory']>[1] } | { k: 'e'; e: LiveEvent } | { k: 'status'; s: 'reconnecting' };
 let chart: ChartApi;
 let series: SeriesApi | null = null;
 let sma: SeriesApi | null = null;
@@ -78,16 +193,24 @@ let everConnected = false;
 let reconnectDelay = 1000;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let killUntil = 0;
+let feedNow: 'live' | 'reconnecting' | 'down' = 'live';
+const setFeed = (f: 'live' | 'reconnecting' | 'down') => { feedNow = f; chart.setFeedStatus(f); };
 let rawLog: LogEntry[] = [];
 const log = (msg: string, cls = '') => {
   const el = $('log'), row = document.createElement('div');
-  row.className = cls; row.textContent = `${new Date().toLocaleTimeString()}  ${msg}`;
+  row.className = cls;
+  const t = document.createElement('time');
+  t.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  row.append(t, msg);
   el.prepend(row);
   while (el.childElementCount > 60) el.lastElementChild!.remove();
 };
 
+let mountedCalendar = '';
 function mountChart(): void {
+  mountedCalendar = source.calendar ?? '24/7';
   chart = createChart($('chart'), {
+    calendar: calendarOf(source) ?? '24/7',
     timeframe: '1m', baseTimeframe: '1m', symbol: source.symbol, debug: true,
     theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light', staleAfterMs: 6000,
   });
@@ -128,18 +251,18 @@ function connect(): void {
     if (gen !== wsGen) return;
     reconnectDelay = 1000;
     if (everConnected) {
-      chart.setFeedStatus('reconnecting');             // also starts a new sequence epoch
+      setFeed('reconnecting');             // also starts a new sequence epoch
       rawLog.push({ k: 'status', s: 'reconnecting' });
       const from = series!.lastConfirmedTime() ?? Date.now() - 60 * MIN;
       log(`reconnected: backfilling from ${fmtT(from)}`);
       await backfill(from, Date.now(), true);
     }
     everConnected = true;
-    if (gen === wsGen) chart.setFeedStatus('live');
+    if (gen === wsGen) setFeed('live');
   };
   sock.onmessage = (m) => {
     if (gen !== wsGen || !series) return;
-    let parsed: BarEvent | 'hb' | null = null;
+    let parsed: LiveEvent | 'hb' | null = null;
     try { parsed = source.parse(JSON.parse(m.data as string)); } catch { return; }
     if (parsed === 'hb') { chart.heartbeat(); return; }
     if (!parsed) return;
@@ -149,7 +272,7 @@ function connect(): void {
   };
   sock.onclose = () => {
     if (gen !== wsGen) return;
-    chart.setFeedStatus('down');
+    setFeed('down');
     const wait = Math.max(reconnectDelay, killUntil - Date.now());
     log(`socket closed; reconnecting in ${(wait / 1000).toFixed(1)} s`, 'bad');
     reconnectTimer = setTimeout(connect, wait);
@@ -170,11 +293,26 @@ async function start(key: string): Promise<void> {
   source = SOURCES[key];
   everConnected = false; rawLog = [];
   series?.remove(); sma?.remove(); series = null; sma = null;
+  if ((source.calendar ?? '24/7') !== mountedCalendar) {   // the calendar is fixed per chart: remount
+    const tf = chart.getTimeframe();
+    chart.destroy(); mountChart(); applyChaos();
+    if (tf !== '1m') chart.setTimeframe(tf);
+  }
   chart.setError(null);
   chart.applyOptions({ symbol: source.symbol });
-  series = chart.addSeries({ id: 'main', type: 'candles', ordering: source.key === 'BINANCE' ? 'eventTime' : ordering, emptyIntervals: source.emptyIntervals, name: source.symbol });
+  series = chart.addSeries({ id: 'main', type: 'candles', ordering: source.real ? 'eventTime' : ordering, emptyIntervals: source.emptyIntervals, name: source.symbol, volume: source.volume !== false });
   if (($('sma') as HTMLInputElement).checked) addSma();
   $('source-note').textContent = source.note;
+  const kind = $('data-kind');
+  kind.dataset.kind = source.real ? 'real' : 'sim';
+  kind.textContent = source.real ? 'Real market data' : 'Simulated';
+  // bad ticks and corrections are injected into the simulated exchange; real feeds always order by event time
+  const real = !!source.real;
+  $('sim-only').hidden = !real;
+  for (const id of ['badtick', 'correct']) { $<HTMLButtonElement>(id).disabled = real; $('f-' + id).classList.toggle('na', real); }
+  $<HTMLSelectElement>('ordering').disabled = real;
+  $('f-ordering').classList.toggle('na', real);
+  $('ordering-desc').textContent = real ? 'Real feeds carry no sequence numbers, so updates are ordered by event time.' : 'How updates to the same bar are ordered.';
   log(`loading ${source.label}`);
   connect();  // the socket opens first on purpose: live events may beat the history response (the race is handled)
   try {
@@ -184,7 +322,8 @@ async function start(key: string): Promise<void> {
       bars = [];
       const m = Math.floor(now / MIN) * MIN;   // chunk on minute boundaries: [m-4999, m-4000] ... [m-999, m]
       for (let k = 4; k >= 0; k--) bars.push(...(await source.rest(m - (k * 1000 + 999) * MIN, m - k * 1000 * MIN, 1000)));
-    } else bars = await source.rest(now - 4999 * MIN, now, 5000);
+    } else if (source.td) bars = await source.rest(0, now, 5000);   // the latest 5,000 bars, whatever the sessions
+    else bars = await source.rest(now - 4999 * MIN, now, 5000);
     rawLog.push({ k: 'h', bars, opts: { mode: 'replace' } });
     series.setHistory(bars, { mode: 'replace' });
     updateSma(true);
@@ -221,8 +360,9 @@ function updateSma(full: boolean): void {
 function compareClean(): void {
   if (!series) return;
   const tf = chart.getTimeframe();
-  const core = createCore({ timeframe: tf, baseTimeframe: '1m' });
-  const s = core.addSeries({ type: 'candles', ordering: source.key === 'BINANCE' ? 'eventTime' : ordering, emptyIntervals: source.emptyIntervals });
+  const cal = calendarOf(source);
+  const core = createCore({ timeframe: tf, baseTimeframe: '1m', ...(cal ? { calendar: cal } : {}) });
+  const s = core.addSeries({ type: 'candles', ordering: source.real ? 'eventTime' : ordering, emptyIntervals: source.emptyIntervals });
   for (const en of rawLog) {
     if (en.k === 'h') core.setHistory(s, en.bars, en.opts);
     else if (en.k === 'e') core.push(s, en.e);
@@ -295,6 +435,40 @@ async function destroyTest(n: number): Promise<void> {
   log(`destroy test: ${ok ? 'clean' : 'LEAK'}`, ok ? 'ok' : 'bad');
 }
 
+// ------------------------------------------------------------------ fault rows: live state
+let historyUntil = 0;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function postJson(url: string): Promise<any> {
+  try {
+    const r = await fetch(url, { method: 'POST' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json();
+  } catch (e) { log(`demo server did not accept ${url.split('?')[0]}: ${(e as Error).message}`, 'bad'); return {}; }
+}
+const mmss = (ms: number) => { const s = Math.ceil(ms / 1000); return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${s} s`; };
+function pill(id: string, text: string, cls = '') {
+  const el = $(id);
+  el.hidden = !text; el.textContent = text; el.className = 'pill' + (cls ? ' ' + cls : '');
+}
+function faults(): void {
+  const now = Date.now(), down = killUntil - now;
+  const kill = $<HTMLButtonElement>('kill');
+  if (down > 0) { pill('socket-pill', `down · ${mmss(down)}`); kill.textContent = 'Restore'; kill.classList.add('primary'); }
+  else {
+    const feed = feedNow;
+    pill('socket-pill', feed === 'reconnecting' ? 'backfilling' : feed === 'down' ? 'reconnecting' : '', 'warn');
+    kill.textContent = 'Kill'; kill.classList.remove('primary');
+  }
+  $<HTMLInputElement>('kill-secs').disabled = down > 0;
+  if (historyUntil && historyUntil <= now) { historyUntil = 0; log('history API outage switched itself off after 5 min', 'ok'); }
+  $<HTMLInputElement>('history-down').checked = historyUntil > now;
+  pill('history-pill', historyUntil > now ? `on · ${mmss(historyUntil - now)}` : '');
+  const chaosOn = chaosOpts.dup > 0 || chaosOpts.reorder > 0 || chaosOpts.drop > 0;
+  $('chaos-reset').hidden = !chaosOn;
+  $('dot-chaos').hidden = !chaosOn;
+  $('dot-faults').hidden = !(down > 0 || historyUntil > now);
+}
+
 // ------------------------------------------------------------------ HUD
 let lastFrames = 0, lastHud = performance.now();
 let longTasks = 0;
@@ -316,6 +490,14 @@ function hud(): void {
     ['listeners / timers', `${st.resources?.listener ?? 0} / ${st.resources?.timer ?? 0}`], ['heap', mem ? `${(mem.usedJSHeapSize / 1e6).toFixed(1)} MB` : 'n/a'],
   ];
   $('hud').innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+  // what chaos injected next to what the chart caught: the numbers that matter while breaking the feed
+  const tiles: Array<[string, string, boolean]> = [
+    [`${chaosCounts.dup}/${chaosCounts.reorder}/${chaosCounts.drop}`, 'chaos injected', false],
+    [String(s.duplicate ?? 0), 'dupes ignored', (s.duplicate ?? 0) > 0],
+    [String(s.outOfOrder ?? 0), 'stale ignored', (s.outOfOrder ?? 0) > 0],
+    [String(s.gapsOpen ?? 0), 'bars missing', false],
+  ];
+  $('chaos-stats').innerHTML = tiles.map(([v, k, g]) => `<div class="stat${g ? ' good' : ''}" title="${k === 'chaos injected' ? 'duplicates / reorders / drops injected by the chaos layer' : k}"><b>${v}</b><span>${k}</span></div>`).join('');
 }
 
 function fmtT(t: number): string { return new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
@@ -327,20 +509,60 @@ function bindRange(id: string, apply: (v: number) => void, fmt: (v: number) => s
   el.addEventListener('input', f); f();
 }
 
-function init(): void {
+async function init(): Promise<void> {
+  // real data needs the key on the server; without it the demo falls back to the simulated exchange
+  const td = await fetch('/api/td/status').then((r) => r.json() as Promise<{ enabled: boolean }>).catch(() => ({ enabled: false }));
+  if (!td.enabled) for (const k of Object.keys(SOURCES)) if (SOURCES[k].td) delete SOURCES[k];
+  const asked = new URLSearchParams(location.search).get('source');
+  const first = asked && SOURCES[asked] ? asked : td.enabled ? 'TD:BTC/USD' : 'BTCUSD';
+  source = SOURCES[first];
   mountChart();
   const sel = $<HTMLSelectElement>('source');
-  for (const s of Object.values(SOURCES)) sel.add(new Option(s.label, s.key));
+  const group = (label: string, real: boolean) => {
+    const g = document.createElement('optgroup');
+    g.label = label;
+    for (const s of Object.values(SOURCES)) if (!!s.real === real) g.append(new Option(s.label, s.key));
+    if (g.childElementCount) sel.append(g);
+  };
+  group('Real market data', true);
+  group('Simulated exchange (edge-case lab)', false);
+  sel.value = first;
   sel.addEventListener('change', () => start(sel.value));
+  marketPicker(sel);
   $<HTMLSelectElement>('ordering').addEventListener('change', (e) => { ordering = (e.target as HTMLSelectElement).value as 'eventTime' | 'seq'; start(sel.value); });
   document.querySelectorAll<HTMLButtonElement>('[data-tf]').forEach((b) => b.addEventListener('click', () => {
     chart.setTimeframe(b.dataset.tf as Timeframe);
     document.querySelectorAll('[data-tf]').forEach((x) => x.classList.toggle('on', x === b));
     updateSma(true);
   }));
+  // test-lab tabs: one panel at a time, the event log stays in view
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role=tab]')];
+  const pick = (t: HTMLButtonElement, focus = false) => {
+    for (const x of tabs) {
+      const on = x === t;
+      x.setAttribute('aria-selected', String(on)); x.tabIndex = on ? 0 : -1;
+      $(x.getAttribute('aria-controls')!).hidden = !on;
+    }
+    if (focus) t.focus();
+    try { sessionStorage.setItem('lab-tab', t.id); } catch { /* private mode */ }
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => pick(t));
+    t.addEventListener('keydown', (e) => {
+      const j = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -99;
+      if (j === -99) return;
+      e.preventDefault(); pick(tabs[(j + tabs.length) % tabs.length], true);
+    });
+  });
+  try { const saved = sessionStorage.getItem('lab-tab'); const t = tabs.find((x) => x.id === saved); if (t) pick(t); } catch { /* private mode */ }
+  // the Display menu closes like a menu: outside click or Escape
+  const menu = document.querySelector<HTMLDetailsElement>('details.menu')!;
+  document.addEventListener('pointerdown', (e) => { if (menu.open && !menu.contains(e.target as Node)) menu.open = false; });
+  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary')!.focus(); } });
   $('theme').addEventListener('click', () => {
     const dark = document.documentElement.dataset.theme !== 'dark';
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0F1420' : '#FFFFFF');
     chart.applyOptions({ theme: dark ? 'dark' : 'light', palette: $<HTMLInputElement>('cvd').checked ? 'cvd' : 'classic' });
   });
   $('cvd').addEventListener('change', (e) => chart.applyOptions({ palette: (e.target as HTMLInputElement).checked ? 'cvd' : 'classic' }));
@@ -354,12 +576,24 @@ function init(): void {
   bindRange('window', (v) => { chaosOpts.windowMs = v * 1000; applyChaos(); }, (v) => `${v} s`);
   bindRange('drop', (v) => { chaosOpts.drop = v / 100; applyChaos(); }, (v) => `${v}%`);
   $<HTMLInputElement>('seed').addEventListener('change', (e) => { chaosOpts.seed = +(e.target as HTMLInputElement).value || 1; applyChaos(); });
-  $('history-down').addEventListener('click', async (e) => {
-    const btn = e.target as HTMLButtonElement, down = btn.dataset.down !== '1';
-    await fetch(`/api/admin/history?down=${down ? 1 : 0}`, { method: 'POST' });
-    btn.dataset.down = down ? '1' : '0';
-    btn.textContent = down ? 'History API: DOWN (click to restore)' : 'History API: up';
-    log(down ? 'history API is down: gaps stay open, retries back off (2/4/8/16/30 s)' : 'history API restored', down ? 'bad' : 'ok');
+  const hist = $<HTMLInputElement>('history-down');
+  hist.addEventListener('change', async () => {
+    const r = await postJson(`/api/admin/history?down=${hist.checked ? 1 : 0}`);
+    historyUntil = r.historyDown ? Date.now() + r.msLeft : 0;
+    hist.checked = r.historyDown;
+    log(r.historyDown ? 'history API is down: gaps stay open, retries back off (2/4/8/16/30 s)' : 'history API restored', r.historyDown ? 'bad' : 'ok');
+    faults();
+  });
+  // the outage is server-wide: show what the server says, not what this tab last did
+  fetch('/api/admin/history').then((r) => r.json()).then((r: { historyDown: boolean; msLeft: number }) => {
+    historyUntil = r.historyDown ? Date.now() + r.msLeft : 0;
+    if (r.historyDown) log('history API outage is already on (set from another tab)', 'bad');
+    faults();
+  }).catch(() => {});
+  $('go-sim').addEventListener('click', () => { const sel = $<HTMLSelectElement>('source'); sel.value = 'BTCUSD'; sel.dispatchEvent(new Event('change')); });
+  $('chaos-reset').addEventListener('click', () => {
+    for (const [id, v] of [['dup', 0], ['reorder', 0], ['window', 5], ['drop', 0]] as const) { const el = $<HTMLInputElement>(id); el.value = String(v); el.dispatchEvent(new Event('input')); }
+    log('chaos off');
   });
   $('preset').addEventListener('click', () => {
     const set = (id: string, v: number) => { const el = $<HTMLInputElement>(id); el.value = String(v); el.dispatchEvent(new Event('input')); };
@@ -367,31 +601,46 @@ function init(): void {
     log('chaos preset: 20% duplicates, 10% reorders within 5 s, 5% drops');
   });
   $('kill').addEventListener('click', () => {
-    const secs = +$<HTMLInputElement>('kill-secs').value || 90;
-    killUntil = Date.now() + secs * 1000;
-    log(`killing the socket for ${secs} s`, 'bad');
-    ws?.close();
+    if (killUntil > Date.now()) {          // restore early
+      killUntil = 0;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      log('socket outage ended early: reconnecting now', 'ok');
+      connect();
+    } else {
+      const el = $<HTMLInputElement>('kill-secs');
+      const secs = Math.min(600, Math.max(5, Math.round(+el.value) || 90));
+      el.value = String(secs);
+      killUntil = Date.now() + secs * 1000;
+      log(`killing the socket for ${secs} s`, 'bad');
+      ws?.close();
+    }
+    faults();
   });
   $('burst').addEventListener('click', () => {
-    const evs = rawLog.filter((x): x is { k: 'e'; e: BarEvent } => x.k === 'e').slice(-500).map((x) => x.e);
+    const evs = rawLog.filter((x): x is { k: 'e'; e: LiveEvent } => x.k === 'e').slice(-500).map((x) => x.e);
     const r = series?.push(evs);
-    log(`burst: re-sent ${evs.length} old events in one call → ${r?.duplicate ?? 0} duplicates, ${r?.outOfOrder ?? 0} stale, one frame`);
+    if (!evs.length) return log('burst: no live events received yet, try again in a few seconds', 'warn');
+    log(`burst: re-sent ${evs.length === 500 ? 'the last 500' : `all ${evs.length}`} live events in one push() → ${r?.duplicate ?? 0} duplicates, ${r?.outOfOrder ?? 0} stale, one frame`);
   });
   $('badtick').addEventListener('click', async () => {
-    if (source.key === 'BINANCE') return log('bad tick injection works on the mock feed only', 'warn');
-    await fetch(`/api/admin/badtick?symbol=${source.symbol}`, { method: 'POST' });
-    log('exchange printed a bad tick (+8%) — watch ROBUST keep the chart readable', 'warn');
+    if (source.real) return;
+    await postJson(`/api/admin/badtick?symbol=${source.symbol}`);
+    log('exchange printed a bad tick (+8%): watch ROBUST keep the chart readable', 'warn');
   });
   $('correct').addEventListener('click', async () => {
-    if (source.key === 'BINANCE') return;
-    const r = await (await fetch(`/api/admin/correct?symbol=${source.symbol}`, { method: 'POST' })).json();
-    log(`exchange corrected ${r.corrected.length} bar(s)`, 'warn');
+    if (source.real) return;
+    const r = await postJson(`/api/admin/correct?symbol=${source.symbol}`);
+    log(`exchange corrected ${r.corrected?.length ?? 0} bar(s): look for the dot under each one`, 'warn');
   });
   $('replay-btn').addEventListener('click', compareClean);
   $('destroy-btn').addEventListener('click', () => destroyTest(1000));
-  $('error-btn').addEventListener('click', () => chart.setError({ message: 'History service unavailable (simulated)', retry: () => { chart.setError(null); log('retry pressed'); } }));
-  setInterval(hud, 500);
-  start('BTCUSD');
+  $('error-btn').addEventListener('click', () => {
+    chart.setError({ message: 'History service unavailable (simulated)', retry: () => { chart.setError(null); log('retry pressed: error cleared', 'ok'); } });
+    log('error overlay shown over the dimmed chart: press Retry on the chart to clear it', 'warn');
+  });
+  setInterval(() => { hud(); faults(); }, 500);
+  start(first);
 }
 
-init();
+void init();

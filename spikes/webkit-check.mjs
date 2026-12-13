@@ -21,7 +21,7 @@ console.log(`WebKit ${browser.version()}`);
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto(`${BASE}/demo/`);
+  await page.goto(`${BASE}/demo/?source=BTCUSD`);
   await page.waitForFunction(() => /history: \d+ bars/.test(document.getElementById('log').innerText), null, { timeout: 15000 });
   await page.waitForTimeout(1500);
 
@@ -43,9 +43,9 @@ console.log(`WebKit ${browser.version()}`);
   await shot(page, 'crosshair.png');
 
   // chaos preset (20/10/5) for 20 s, then the clean replay comparison
-  await page.click('#preset');
+  await page.click('#tab-chaos'); await page.click('#preset');
   await page.waitForTimeout(20000);
-  await page.click('#replay-btn');
+  await page.click('#tab-proofs'); await page.click('#replay-btn');
   const replay = await page.textContent('#replay');
   check('clean replay under chaos 20/10/5', /: 0 of/.test(replay), replay.trim());
 
@@ -61,7 +61,7 @@ console.log(`WebKit ${browser.version()}`);
   check('canvas backing store follows a resize', exact, `devicePixelContentBoxSize ${support ? 'supported' : 'NOT supported (fallback used)'}; css ${size.css.map((v) => v.toFixed(1))} -> ${size.backing}`);
 
   // destroy x1000
-  await page.click('#destroy-btn');
+  await page.click('#tab-proofs'); await page.click('#destroy-btn');
   await page.waitForFunction(() => /destroy/.test(document.getElementById('destroy-result').innerText) && !/running/.test(document.getElementById('destroy-result').innerText), null, { timeout: 120000 });
   const destroy = await page.textContent('#destroy-result');
   check('destroy() x1000 leaves nothing behind', destroy.startsWith('✅'), destroy.replace(/\s+/g, ' ').slice(0, 170));

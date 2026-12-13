@@ -12,8 +12,8 @@ export class Formatter {
     let s = this.#cache.get(key);
     if (s === undefined) {
       let nf = this.#nf.get(decimals);
-      if (!nf) { nf = new Intl.NumberFormat(this.#locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: false }); this.#nf.set(decimals, nf); }
-      s = nf.format(v);
+      if (!nf) { nf = new Intl.NumberFormat(this.#locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: 'min2' as unknown as boolean }); this.#nf.set(decimals, nf); }
+      s = nf.format(v === 0 ? 0 : v); // -0 prints as "-0.00"
       if (this.#cache.size >= LABEL_CACHE_MAX) this.#cache.delete(this.#cache.keys().next().value as string);
       this.#cache.set(key, s);
     }
@@ -28,7 +28,10 @@ export class Formatter {
     return a >= 100 ? v.toFixed(0) : a >= 1 ? v.toFixed(2) : v.toFixed(4);
   }
 
-  pct(v: number): string { return (v >= 0 ? '+' : '') + v.toFixed(2) + '%'; }
+  pct(v: number): string {
+    const r = Math.round(v * 100) / 100; // no "-0.00%" for a change that rounds to zero
+    return (r > 0 ? '+' : '') + (r === 0 ? '0.00' : r.toFixed(2)) + '%';
+  }
 }
 
 /** Decimals for display: explicit precision, then tick size, then a magnitude heuristic. */

@@ -25,6 +25,8 @@ export interface Calendar {
   missingSlots(a: Ms, b: Ms, tf: Timeframe): number;
   /** Key of the bar after k. */
   next(k: Ms, tf: Timeframe): Ms;
+  /** Close time of the bar keyed k (exclusive). Session calendars cut the last bar at the session close. */
+  barEnd?(k: Ms, tf: Timeframe): Ms;
   /** Bars of this timeframe in an average year (annualized volatility). */
   slotsPerYear?(tf: Timeframe): number;
 }
@@ -34,5 +36,6 @@ export const continuousCalendar: Calendar = Object.freeze({
   bucket(t: Ms, tf: Timeframe): Ms { const m = TF_MS[tf]; return Math.floor(t / m) * m; },
   missingSlots(a: Ms, b: Ms, tf: Timeframe): number { return Math.max(0, Math.round((b - a) / TF_MS[tf]) - 1); },
   next(k: Ms, tf: Timeframe): Ms { return k + TF_MS[tf]; },
+  barEnd(k: Ms, tf: Timeframe): Ms { return k + TF_MS[tf]; },
   slotsPerYear(tf: Timeframe): number { return (365.25 * 86_400_000) / TF_MS[tf]; },
 });

@@ -307,10 +307,13 @@ export class Reconciler {
     return res;
   }
 
+  /** Bar close (session calendars end the last bar of a session at the close, not t + tf). */
+  #end(t: Ms): Ms { const c = this.cfg.calendar; return c.barEnd ? c.barEnd(t, this.cfg.tf) : t + this.tfMs; }
+
   #histKey(b: Bar, closed: boolean): number {
     if (!closed) return -Infinity;
     switch (this.cfg.ordering) {
-      case 'eventTime': return b.t + this.tfMs - 1; // a closed bar's state is as of its close time
+      case 'eventTime': return this.#end(b.t) - 1; // a closed bar's state is as of its close time
       case 'volume': return b.v;
       default: return Infinity;
     }
@@ -318,7 +321,7 @@ export class Reconciler {
 
   #applyHistoryBar(b: Bar, now: Ms, authoritative: boolean, src: number): ApplyKind {
     const s = this.store;
-    const closed = b.t + this.tfMs <= now || b.t < this.#latest;
+    const closed = this.#end(b.t) <= now || b.t < this.#latest;
     const key = this.#histKey(b, closed);
     const ep = this.cfg.ordering === 'seq' ? this.epoch : 0;
     const i = s.indexOf(b.t);

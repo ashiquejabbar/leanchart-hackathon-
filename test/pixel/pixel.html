@@ -58,6 +58,12 @@ const SCENES = {
     ch.setError({ message: 'History request failed (HTTP 503)', retry: () => {} });
     return ch;
   },
+  'error-over-data': (el) => {                                      // data stays visible, dimmed, under the card
+    const ch = LeanChart.createChart(el, { width: 640, height: 360, timeZone: 'UTC', locale: 'en-US', symbol: 'TEST', theme: 'dark' });
+    ch.addSeries({ type: 'candles' }).setHistory(bars(90));
+    ch.setError({ message: 'Feed lost: reconnect failed', retry: () => {} });
+    return ch;
+  },
 };
 const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 let current = null;

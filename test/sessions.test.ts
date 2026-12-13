@@ -57,3 +57,17 @@ test('a chart on US equities shows a weekend as adjacent bars and a midday hole 
   assert.equal(core.index.n, 14);    // 7 hourly bars per session (the 15:30 one is half an hour)
   core.destroy();
 });
+
+test('the last bar of a session closes at the session close, not at t + timeframe', async () => {
+  const { F_FINAL } = await import('../src/core/types.ts');
+  const c = usEquities();
+  const last = ny('2026-03-02T15:30:00-05:00');
+  assert.equal(c.barEnd(last, '1h'), ny('2026-03-02T16:00:00-05:00'));
+  assert.equal(c.barEnd(ny('2026-03-02T09:30:00-05:00'), '1D'), ny('2026-03-02T16:00:00-05:00'));
+  const now = ny('2026-03-02T16:00:30-05:00');
+  const core = createCore({ calendar: c, timeframe: '1h', baseTimeframe: '1h', now: () => now });
+  const s = core.addSeries({ type: 'candles' });
+  core.setHistory(s, [{ t: ny('2026-03-02T14:30:00-05:00'), o: 1, h: 2, l: 0.5, c: 1.5, v: 1 }, { t: last, o: 1.5, h: 2, l: 1, c: 1.8, v: 1 }]);
+  assert.ok(core.getBars(s).at(-1)!.flags & F_FINAL, 'closed at 16:00, half an hour before t + 1h');
+  core.destroy();
+});

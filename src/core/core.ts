@@ -145,6 +145,7 @@ export class CoreSeries {
 }
 
 const D_BASE = 1, D_OVERLAY = 2;
+const OLDER_TIMEOUT_MS = 15_000;
 const TIME_AXIS_H = 26;
 const NEED_HISTORY_EDGE = 50;
 const GAP_DEBOUNCE_MS = 250;
@@ -183,6 +184,10 @@ export class ChartCore {
   #historyCalls = 0;
   #newSinceAway = 0;
   #needHistoryFor = NaN;
+  #olderTimer: unknown = null;   // the strip clears on the prepend, or after OLDER_TIMEOUT_MS if the host has nothing
+  #loadingOlder = false;
+  /** Older history was requested (needHistory) and has not arrived yet. */
+  get loadingOlder(): boolean { return this.#loadingOlder; }
   #lastViewSig = '';
   // liveness
   #feed: FeedStatus = 'live';
@@ -728,6 +733,13 @@ export class ChartCore {
 
   #prepare(): void {
     this.#statsRev++;
+    if (this.#loadingOlder) {
+      const m = this.#main();
+      if (!m || m.base.n === 0 || m.base.firstT !== this.#needHistoryFor) {   // older bars arrived (or the series went away)
+        this.#loadingOlder = false;
+        if (this.#olderTimer !== null) { this.#p.clearTimer(this.#olderTimer); this.#olderTimer = null; }
+      }
+    }
     const o = this.#o, tf = this.#tf, tfm = tfMs(tf), cal = o.calendar;
     const visible = this.series.filter((s) => s.visible);
     const stores = visible.map((s) => s.storeFor(tf));
@@ -828,7 +840,7 @@ export class ChartCore {
       state, errorMessage: this.#error?.message ?? '', canRetry: this.#error?.canRetry ?? false,
       feed: this.#feed, staleForMs: this.#staleFor(),
       priceMode: this.#view.priceMode, newSinceAway: this.#newSinceAway, atLive: live,
-      crosshair: this.#view.crosshair, inspect: null, measureArmed: false, help: false, hint: '', fmt: this.#fmt, tz: this.#tz,
+      crosshair: this.#view.crosshair, inspect: null, measureArmed: false, help: false, hint: '', loadingOlder: this.#loadingOlder, fmt: this.#fmt, tz: this.#tz,
       measure: (t, f) => this.#p.measureText(t, f), ticks: this.#ticks, tticks: this.#tticks,
     };
     this.#frame.main = main ? this.#frame.series[visible.indexOf(main)] : null;
@@ -843,6 +855,10 @@ export class ChartCore {
       // One request per distinct oldest bar: if the host has nothing older, it is never asked again in a loop.
       if (main && i0 <= NEED_HISTORY_EDGE && main.base.n > 0 && main.base.firstT !== this.#needHistoryFor && this.events.has('needHistory')) {
         this.#needHistoryFor = main.base.firstT;
+        this.#loadingOlder = true;
+        if (this.#olderTimer !== null) this.#p.clearTimer(this.#olderTimer);
+        this.#olderTimer = this.#p.setTimer(() => { this.#olderTimer = null; this.#loadingOlder = false; this.#mark(D_BASE); }, OLDER_TIMEOUT_MS);
+        this.#frame!.loadingOlder = true;
         // suggestedCount is in base-timeframe bars: two screens' worth at the current timeframe
         const ratio = Math.max(1, Math.round(tfMs(this.#tf) / tfMs(this.#o.baseTimeframe)));
         this.events.emit('needHistory', { seriesId: main.id, before: main.base.firstT, suggestedCount: Math.max(300, 2 * (i1 - i0)) * ratio });
@@ -867,6 +883,7 @@ export class ChartCore {
     this.#destroyed = true;
     if (this.#gapTimer !== null) this.#p.clearTimer(this.#gapTimer);
     if (this.#retryTimer !== null) this.#p.clearTimer(this.#retryTimer);
+    if (this.#olderTimer !== null) this.#p.clearTimer(this.#olderTimer);
     this.#retryDue.clear();
     for (const f of this.#inflight.values()) this.#p.clearTimer(f.timer);
     this.#inflight.clear(); this.#gapPending.clear();

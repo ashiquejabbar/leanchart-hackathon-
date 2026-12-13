@@ -176,7 +176,7 @@ Numbers come from Chrome 159 / Windows 11 / Node 26 on the development laptop.
   network access to `data-stream.binance.vision`.
 - **CI:** `.github/workflows/ci.yml` (typecheck, the DOM-free core gate, tests, build, fixture drift on Node 24 and 26)
   is written but has not run: the project has no remote repository yet. The same steps pass locally (`npm run check`).
-- **Tier 2** (Range Inspector, C) and **Tier 3** (price lines, markers, log scale, more calendars) are not built yet.
+- **Tier 3 is left out on purpose** (see D-26).
 
 ## Tier 2 (13 Dec 2026)
 
@@ -187,9 +187,90 @@ Numbers come from Chrome 159 / Windows 11 / Node 26 on the development laptop.
   reports true extremes and says when Robust Autoscale clips them. Rejected: drawing the panel in the DOM (it would
   put series data in the DOM, §13). On narrow plots the panel sits over the volume zone, so some bars are covered.
 - **D-21 Session calendars.** `sessionCalendar()` uses Intl for IANA zones (DST tested); closed hours are neither
-  slots nor gaps. Presets: `fx-24x5`, `us-equities`. Holidays are Tier 3. Known limit: the "closed" rule still
-  uses t + tf, so a short last bar (NYSE 15:30 1h) is treated as closed 30 minutes late.
+  slots nor gaps. Presets: `fx-24x5`, `us-equities`. Holidays are left out (D-26). Calendars expose `barEnd`, so the
+  last bar of a session (NYSE 15:30 1h) closes at 16:00, not at t + 1h (tested).
 - **D-22 Real-feed replay in CI.** `test/replay.test.ts` replays the recorded Binance stream clean and under seeded
   chaos plus the recorded disconnect; settled bars must match, and every exchange-final minute must match exactly.
 - **D-23 Pixel diffs.** `test/pixel/run-pixel.mjs`: 5 scenes × 1×/2× × WebKit/Chrome, goldens per OS (fonts
   differ). Only win32 goldens are committed; the first Linux CI run writes its own goldens as an artifact.
+- **D-24 Loading older history (§9.8).** Between `needHistory` and the prepend, faint skeleton candles appear left
+  of the oldest bar. They are static, not a shimmer: an animation would keep an idle chart drawing frames and
+  ignore reduced motion. The strip clears when older bars arrive, or after 15 s if the host has none. Tested,
+  together with needHistory's one-request-per-oldest-bar rule and base-bar sizing.
+- **D-25 Real data from Twelve Data.** The client supplied a Twelve Data key, so the demo adds BTC/USD, ETH/USD and
+  AAPL (on the us-equities calendar) as real sources. The key stays on the demo server: it is read from `.env`, which is
+  gitignored and refused by the static handler, and is never logged. The server proxies history for an allowlist of
+  symbols only, so the page cannot spend the key's credits on arbitrary requests. One upstream WebSocket is shared by
+  every tab; when it drops, the server closes the tabs' sockets so their reconnect protocol (backfill) runs.
+  `spikes/twelvedata-check.mjs` scans every response and frame the page receives for the key (0 found in 158).
+  Findings on real data:
+  - Live data are price ticks: whole-second timestamps, no size. The chart folds them into the forming bar by trade
+    time. Each minute that leaves the live window is verified against the official 1-minute bar (an authoritative
+    merge). The clean replay matches: 0 of 4,998 bars.
+  - There is no volume for crypto, so the volume pane is off for those sources.
+  - The calendar has no holidays (left out, D-26), so Thanksgiving (570 minutes, including the half day) first shows as
+    missing. The backfill then returns nothing for those minutes, which confirms them empty. This is the
+    maintenance-window path, on real data.
+  - EUR/USD is left out: Twelve Data publishes weekend FX quotes, which `fx-24x5` would treat as out of hours.
+  - Gap requests are chunked by wall-clock minutes, so a holiday hole spanning nights costs several small requests.
+    That is correct but not optimal; chunking by expected slots is a later improvement.
+
+## UI polish (13 Dec 2026)
+
+- **D-27 A UX pass with no new features.** We reviewed screenshots in Chrome and WebKit, at desktop and phone
+  sizes, in light and dark. Every change below fixes something we saw.
+  - **Sharpness.** Under DPR emulation (DevTools, Playwright), Chrome reports `devicePixelContentBoxSize` at 1×
+    while the DPR is 2, so the canvas rendered at half resolution and looked soft. The device box is now used only
+    when it agrees with CSS size × DPR. Otherwise the size is CSS size × DPR, rounded.
+  - **Prices are grouped from 10,000 up** (`71,675.00`), using Intl's `useGrouping: 'min2'`. Four-digit prices
+    and FX quotes stay ungrouped. A change that rounds to zero prints `0.00%`, never `-0.00%`.
+  - **The legend packs tighter.** The provenance chip (Live, History, Corrected…) sits on the first line. On narrow
+    plots the legend breaks into short lines that stay clear of the ruler button, and the change figure is semibold.
+  - **The last-price tag wins its row.** A tick label within 15 px of it is skipped, so they no longer overlap.
+  - **The demo page splits into chart and test lab.**
+    - The app bar keeps only the symbol, a Real/Simulated badge, a segmented timeframe control, a Display menu and
+      the theme toggle.
+    - Display options are switches in a menu that closes on an outside click or Escape.
+    - Chaos, faults and proofs are grouped as a labelled test lab.
+    - The gesture help folds away. Mouse hints are hidden on touch screens.
+  - **Rejected:**
+    - A bar-close countdown and more legend fields: these are features, not polish.
+    - A web font: it costs bytes and a flash of unstyled text, and the chart already uses the system stack.
+  - **Cost:** the scene fixtures and pixel goldens were regenerated, after we checked each diff by eye.
+  - **Demo server:** it subscribes upstream only to symbols it lacks. Re-subscribing a live symbol came back from
+    Twelve Data as a "subscribe failed" log line.
+
+- **D-28 The test lab is a control panel, not a long page.** We clicked every lab control in a browser script
+  (`spikes/lab-audit.mjs`), on the real default source and on the simulated exchange, and fixed what a reviewer would trip on.
+  - **Layout.** Tabs for Chaos, Faults, Proofs and HUD, with the event log always visible underneath. Every click
+    shows its result without scrolling. On desktop the chart and lab fill the window and the page does not scroll.
+    On narrow screens the lab stacks under the chart.
+  - **Faults.** Each fault is one row: what it does, plus its control.
+    - The socket outage shows a countdown and a Restore button.
+    - The history outage is a real switch. It reads the server's state on load and turns itself off after
+      5 minutes. It is server-wide, and a forgotten toggle once left real data failing to load.
+    - On real sources, bad tick and correction explain that they need the simulated exchange, with a one-click
+      switch. The ordering key is disabled there, with the reason shown.
+  - **Feedback.** The Chaos tab shows four live counters: injected, duplicates ignored, stale ignored and bars
+    missing. A dot on a tab marks active chaos or a running outage.
+  - **Error over data (library change).** An error now dims the chart and shows the card on top. Before, it hid
+    bars the user already had. The card got a warning mark. A new pixel scene (`error-over-data`) guards this.
+  - **Market picker.** A listbox popover with symbol, name, provider and short tags, grouped real/simulated.
+    The hidden `<select>` keeps the value, so `?source=` links and the app logic are unchanged.
+  - **Rejected:**
+    - An accordion: it still scrolls the log away.
+    - A floating log drawer: it covers the chart.
+
+## Left out
+
+- **D-26 Tier 3 is not built.** The design listed price lines and markers, a public layer API (`addLayer`), log
+  scale, 1W/1M timeframes, holiday calendars, restatement mode and bridge rate limits as Tier 3, "additions beyond
+  the brief". None of them is in the task. The brief asks to "build them reliably, not broadly" and not to "add
+  clutter", and these are features every charting library already has: they would not make analysis smarter.
+  Time went into proving the required behaviour instead (chaos, real-feed replay, real Twelve Data, pixel diffs).
+  Consequences we accept:
+  - Holiday sessions first show as missing; backfill then confirms them empty (shown on real AAPL data, D-25).
+  - Timeframes stop at 1D.
+  - There is no public extension API. Hosts draw their own overlays from `viewChange` and `getBars`.
+  Revisit trigger: a client request for any of them. The core seams exist (the `Calendar` interface,
+  DisplayList opcodes), so each one is additive.
