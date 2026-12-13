@@ -11,9 +11,13 @@
     "test": "node --test \"test/*.test.ts\" \"examples/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.core.json",
     "demo": "node build.mjs && node demo/server.mjs",
+    "start": "node demo/server.mjs",
     "check": "npm run typecheck && npm test && npm run build",
     "fixtures": "node fixtures/generate.ts",
     "test:browser": "node spikes/webkit-check.mjs && node spikes/inspector-check.mjs && node test/pixel/run-pixel.mjs"
+  },
+  "engines": {
+    "node": ">=24"
   },
   "license": "UNLICENSED",
   "devDependencies": {

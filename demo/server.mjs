@@ -1,12 +1,14 @@
 // Demo server: static files + a deterministic mock exchange (REST history + WebSocket klines).
 // Zero dependencies: the WebSocket protocol (RFC 6455) is implemented below in ~60 lines.
-// Localhost only. Run: node demo/server.mjs  ->  http://localhost:5173/demo/
+// Localhost by default. Run: node demo/server.mjs  ->  http://localhost:5173/demo/
+// Hosted (e.g. Render): set HOST=0.0.0.0; PORT is provided by the platform.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 
 const PORT = Number(process.env.PORT ?? 5173);
+const HOST = process.env.HOST ?? '127.0.0.1';
 const ROOT = resolve(import.meta.dirname, '..');
 const MIN = 60_000, SEC = 1000;
 const HISTORY_DAYS = 20;
@@ -197,4 +199,4 @@ const server = createServer(async (req, res) => {
   } catch { res.writeHead(404); res.end('not found'); }
 });
 server.on('upgrade', accept);
-server.listen(PORT, '127.0.0.1', () => console.log(`LeanChart demo: http://localhost:${PORT}/demo/`));
+server.listen(PORT, HOST, () => console.log(`LeanChart demo: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}/demo/`));
