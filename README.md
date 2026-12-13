@@ -85,6 +85,7 @@ chart.destroy();                                              // removes every l
 | `setVisibleRange`, `getVisibleRange`, `fitContent`, `scrollToLive`, `setPriceMode` | View control |
 | `resize(w?, h?)`, `applyOptions(patch)` | Size follows the container automatically (ResizeObserver, device-pixel exact) |
 | `inspectorPanel: false` (option) | Hide the Range Inspector's on-chart stats panel when your app shows the numbers itself from `rangeSelect`; the band, its handles and Esc keep working |
+| `displayDecimals(price, precision?, tickSize?)` | The chart's own decimals rule, so host UI (like the demo's Analysis tab) formats prices exactly as the legend and axis do |
 | `on(event, fn)` returns `off` | `crosshair viewChange needHistory gap gapFilled revision stale feedStatus resume warning priceMode retry` |
 | `destroy()` | Idempotent; `chart.destroyed`; `debug.resources()` is all zeros afterwards |
 

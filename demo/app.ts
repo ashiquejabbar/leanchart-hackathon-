@@ -1,6 +1,6 @@
 // Demo host app. Uses only the public API (the same thing a client integration would write).
 // Owns the socket (ADR-004), the reconnect protocol (§6.7), backfill on gap events, and a seeded chaos layer.
-import { createChart, createCore, schedulerStats, usEquities } from '../src/index.ts';
+import { createChart, createCore, displayDecimals, schedulerStats, usEquities } from '../src/index.ts';
 import type { Bar, Calendar, LiveEvent, ChartApi, SeriesApi, Timeframe } from '../src/index.ts';
 
 const MIN = 60_000;
@@ -481,11 +481,6 @@ function faults(): void {
 const SIDEBAR = matchMedia('(min-width: 1101px)');
 let wasSelected = false, anSig = '';
 let showTab: (id: string) => void = () => {};
-const decimalsOf = (xs: number[]) => {
-  let d = 0;
-  for (const x of xs) { const f = String(x).split('.')[1]; if (f) d = Math.max(d, f.length); }
-  return Math.min(5, Math.max(2, d));
-};
 function analysis(force = false): void {
   if (!chart || !series) return;
   const sel = chart.getMeasure();
@@ -501,8 +496,8 @@ function analysis(force = false): void {
   const sig = `${st.from}|${st.to}|${st.bars}|${st.close}|${st.high}|${st.low}|${st.volume}|${st.missing}|${!!sel}`;
   if (!force && sig === anSig) return;
   anSig = sig;
-  const tail = series.getBars().slice(-60);
-  const dp = decimalsOf(tail.flatMap((b) => [b.o, b.c]));
+  // the chart's own rule, so the sidebar and the legend agree (raw feed floats carry noise like 340.89001)
+  const dp = displayDecimals(st.close);
   const nf = new Intl.NumberFormat(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp, useGrouping: 'min2' as unknown as boolean });
   const P = (v: number) => nf.format(v === 0 ? 0 : v);
   const pct = (v: number, signed = true) => `${signed && v > 0 ? '+' : ''}${(Math.abs(v) < 0.005 ? 0 : v).toFixed(2)}%`;

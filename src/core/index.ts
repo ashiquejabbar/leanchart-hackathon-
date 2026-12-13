@@ -9,6 +9,7 @@ export { LIGHT, DARK, cvd } from './scene/theme.ts';
 export { continuousCalendar, tfMs, TIMEFRAMES } from './data/calendar.ts';
 export type { Calendar } from './data/calendar.ts';
 export { sessionCalendar, fx24x5, usEquities, NYSE_HOLIDAYS, NYSE_EARLY_CLOSES } from './data/sessions.ts';
+export { displayDecimals } from './format.ts';
 export type { SessionCalendar, SessionCalendarOptions, SessionSpec } from './data/sessions.ts';
 export { Reconciler } from './data/reconciler.ts';
 export { SeriesStore } from './data/store.ts';
