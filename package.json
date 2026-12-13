@@ -1,0 +1,30 @@
+{
+  "name": "leanchart",
+  "version": "0.1.0",
+  "description": "Lean, framework-free financial charting library with a portable core (Canvas 2D renderer).",
+  "type": "module",
+  "private": true,
+  "main": "dist/leanchart.esm.js",
+  "types": "src/index.ts",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test \"test/*.test.ts\" \"examples/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.core.json",
+    "demo": "node build.mjs && node demo/server.mjs",
+    "check": "npm run typecheck && npm test && npm run build",
+    "fixtures": "node fixtures/generate.ts",
+    "test:browser": "node spikes/webkit-check.mjs && node spikes/inspector-check.mjs && node test/pixel/run-pixel.mjs"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.66.0",
+    "typescript": "^7.0.2"
+  },
+  "exports": {
+    ".": "./dist/leanchart.esm.js",
+    "./core": "./dist/leanchart-core.esm.js"
+  },
+  "sideEffects": false
+}

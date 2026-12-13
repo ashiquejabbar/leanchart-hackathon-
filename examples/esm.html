@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeanChart · ES module, two charts</title>
+<style>body{margin:0;font:14px system-ui,sans-serif;display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px} .c{height:44vh;border:1px solid #E3E7EC;border-radius:8px} button{grid-column:1/-1;justify-self:start}</style>
+</head>
+<body>
+<div class="c" id="a"></div><div class="c" id="b"></div>
+<button id="toggle">Destroy / recreate the right chart</button>
+<script type="module">
+  import { createChart } from '../dist/leanchart.esm.js';
+
+  // Two charts share one rAF loop and one 1 Hz tick (the scheduler is shared).
+  function mount(el, symbol, timeframe, theme) {
+    const chart = createChart(el, { symbol, timeframe, baseTimeframe: '1m', theme });
+    const s = chart.addSeries({ type: 'candles' });
+    const ws = new WebSocket(`ws://${location.host}/ws?symbols=${symbol}`);
+    fetch(`/api/klines?symbol=${symbol}&limit=3000`).then((r) => r.json()).then((bars) => s.setHistory(bars));
+    ws.onmessage = (m) => { const x = JSON.parse(m.data); if (x.e === 'hb') chart.heartbeat(); else if (x.e === 'kline') s.push({ ...x.k, eventTime: x.E, final: x.k.x }); };
+    return () => { ws.close(); chart.destroy(); };
+  }
+  mount(document.getElementById('a'), 'BTCUSD', '1m', 'light');
+  let stop = mount(document.getElementById('b'), 'ETHUSD', '15m', 'dark');
+  document.getElementById('toggle').onclick = () => {
+    if (stop) { stop(); stop = null; } else stop = mount(document.getElementById('b'), 'ETHUSD', '15m', 'dark');
+  };
+</script>
+</body>
+</html>

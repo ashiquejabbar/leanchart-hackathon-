@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeanChart · iframe host (bridge protocol)</title>
+<style>body{margin:0;font:14px system-ui,sans-serif;padding:12px} iframe{width:100%;height:60vh;border:1px solid #E3E7EC;border-radius:8px} pre{font:12px ui-monospace,monospace;max-height:24vh;overflow:auto;background:#F6F7F9;padding:8px}</style>
+</head>
+<body>
+<p>The chart runs inside the iframe. This page talks to it only through <code>postMessage</code>, as a native app would through a WebView.</p>
+<iframe id="f" src="iframe-embed.html" title="Chart"></iframe>
+<pre id="log"></pre>
+<script>
+  const frame = document.getElementById('f');
+  const log = (s) => { const el = document.getElementById('log'); el.textContent = s + '\n' + el.textContent.slice(0, 4000); };
+  const send = (op, data, series) => frame.contentWindow.postMessage({ v: 1, op, data, series, id: Math.random().toString(36).slice(2, 8) }, location.origin);
+
+  window.addEventListener('message', async (e) => {
+    if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
+    const m = e.data;
+    if (m.ev === 'ready') {
+      send('addSeries', { type: 'candles' });
+      send('setHistory', await (await fetch('/api/klines?symbol=ETHUSD&limit=1000')).json());
+      const ws = new WebSocket(`ws://${location.host}/ws?symbols=ETHUSD`);
+      ws.onmessage = (x) => { const k = JSON.parse(x.data); if (k.e === 'hb') send('heartbeat'); else if (k.e === 'kline') send('push', { ...k.k, eventTime: k.E, final: k.k.x }); };
+    } else if (m.ev !== 'ack') log(`← ${m.ev} ${JSON.stringify(m.data ?? m.message ?? '').slice(0, 160)}`);
+  });
+</script>
+</body>
+</html>

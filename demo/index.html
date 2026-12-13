@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeanChart · live demo</title>
+<style>
+  :root { --bg:#F6F7F9; --panel:#FFFFFF; --text:#1B2430; --muted:#5F6B7A; --line:#E3E7EC; --accent:#6741D9; --ok:#0E8F6A; --bad:#D6333D; --warn:#A66300; }
+  :root { color-scheme: light; } [data-theme=dark] { color-scheme: dark; }
+  [data-theme=dark] { --bg:#0A0E17; --panel:#0F1420; --text:#E6EAF2; --muted:#9AA5B8; --line:#1F2838; --accent:#9775FA; --ok:#22C08F; --bad:#F0626B; --warn:#F0A73A; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:2; }
+  header h1 { font-size:16px; margin:0 8px 0 0; letter-spacing:-0.01em; }
+  header h1 small { color:var(--muted); font-weight:400; }
+  select, button, input[type=number] { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:5px 9px; min-height:32px; }
+  button { cursor:pointer; } button:hover { border-color:var(--muted); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .tfs { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .tfs button { border:0; border-radius:0; border-right:1px solid var(--line); min-width:40px; }
+  .tfs button:last-child { border-right:0; }
+  .tfs button.on { background:var(--accent); color:#fff; }
+  label.chk { display:inline-flex; gap:5px; align-items:center; color:var(--muted); }
+  main { display:grid; grid-template-columns: minmax(0,1fr) 340px; gap:14px; padding:14px 16px; }
+  #chart { height: min(68vh, 640px); min-height:320px; background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .note { color:var(--muted); font-size:13px; margin:8px 2px 0; }
+  aside { display:flex; flex-direction:column; gap:12px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  section h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 8px; }
+  .row { display:grid; grid-template-columns: 110px 1fr 44px; align-items:center; gap:8px; margin:4px 0; }
+  .row output { text-align:right; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .btns { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  #hud { display:grid; grid-template-columns:1fr 1fr; gap:2px 12px; font-size:12.5px; }
+  #hud div { display:flex; justify-content:space-between; border-bottom:1px dashed var(--line); padding:2px 0; }
+  #hud span { color:var(--muted); } #hud b { font-variant-numeric:tabular-nums; font-weight:600; }
+  #log { font:12px/1.5 ui-monospace,Consolas,monospace; max-height:220px; overflow:auto; }
+  #log .ok { color:var(--ok); } #log .bad { color:var(--bad); } #log .warn { color:var(--warn); }
+  .result { font-size:13px; margin-top:8px; min-height:1.4em; }
+  #destroy-host { position:absolute; left:-10000px; top:0; width:400px; height:200px; }
+  .help { font-size:13px; color:var(--muted); } .help kbd { font:12px ui-monospace,Consolas,monospace; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 4px; color:var(--text); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } #chart { height: 58vh; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>LeanChart <small>Tier 1 demo</small></h1>
+  <select id="source" aria-label="Data source"></select>
+  <select id="ordering" aria-label="Ordering key" title="How updates to one bar are ordered (mock feeds)">
+    <option value="eventTime">order by event time</option>
+    <option value="seq">order by sequence number</option>
+  </select>
+  <div class="tfs" role="group" aria-label="Timeframe">
+    <button data-tf="1m" class="on">1m</button><button data-tf="5m">5m</button><button data-tf="15m">15m</button><button data-tf="1h">1h</button><button data-tf="4h">4h</button><button data-tf="1D">1D</button>
+  </div>
+  <button id="theme">Light / dark</button>
+  <label class="chk"><input type="checkbox" id="cvd"> colour-blind palette</label>
+  <label class="chk"><input type="checkbox" id="filled"> filled candles</label>
+  <label class="chk"><input type="checkbox" id="utc"> UTC</label>
+  <label class="chk"><input type="checkbox" id="sma"> SMA 20 (2nd series)</label>
+  <label class="chk"><input type="checkbox" id="wm"> watermark</label>
+</header>
+<main>
+  <div>
+    <div id="chart"></div>
+    <p class="note" id="source-note"></p>
+    <p class="help">Drag to pan · wheel / pinch to zoom · drag the price axis to scale · click <b>ROBUST</b> to switch scaling · double-click axis to reset · <b>Shift+drag</b> or the ruler button (top right) to measure a range ·
+      keyboard (click the chart first): <kbd>←</kbd><kbd>→</kbd> pan, <kbd>+</kbd><kbd>−</kbd> zoom, <kbd>Enter</kbd> crosshair, <kbd>S</kbd> spoken summary, <kbd>A</kbd> scale mode, <kbd>End</kbd> live, <kbd>M</kbd> measure, <kbd>?</kbd> all shortcuts.
+      On a phone: swipe vertically to scroll the page, horizontally to pan, long-press for the crosshair, then <b>Measure from here</b> and tap the other end.</p>
+  </div>
+  <aside>
+    <section>
+      <h2>Chaos (seeded)</h2>
+      <div class="row"><label for="dup">Duplicates</label><input type="range" id="dup" min="0" max="50" value="0"><output id="dup-v"></output></div>
+      <div class="row"><label for="reorder">Reorders</label><input type="range" id="reorder" min="0" max="50" value="0"><output id="reorder-v"></output></div>
+      <div class="row"><label for="window">Reorder window</label><input type="range" id="window" min="1" max="10" value="5"><output id="window-v"></output></div>
+      <div class="row"><label for="drop">Drops</label><input type="range" id="drop" min="0" max="30" value="0"><output id="drop-v"></output></div>
+      <div class="row"><label for="seed">Seed</label><input type="number" id="seed" value="1" min="1"><span></span></div>
+      <div class="btns">
+        <button id="preset">Brief preset (20/10/5)</button>
+        <button id="kill">Kill socket for</button><input type="number" id="kill-secs" value="90" min="5" style="width:64px" aria-label="seconds"><span class="help">s</span>
+        <button id="burst">Burst 500 old events</button>
+        <button id="badtick">Exchange bad tick</button>
+        <button id="correct">Exchange correction</button>
+        <button id="error-btn">Show error state</button>
+        <button id="history-down">History API: up</button>
+      </div>
+    </section>
+    <section>
+      <h2>Proofs</h2>
+      <div class="btns"><button class="primary" id="replay-btn">Compare with clean replay</button><button id="destroy-btn">destroy() × 1000</button></div>
+      <div class="result" id="replay"></div>
+      <div class="result" id="destroy-result"></div>
+    </section>
+    <section><h2>HUD</h2><div id="hud"></div></section>
+    <section><h2>Event log</h2><div id="log" aria-live="off"></div></section>
+  </aside>
+</main>
+<div id="destroy-host" aria-hidden="true"></div>
+<script type="module" src="../dist/demo.js"></script>
+</body>
+</html>

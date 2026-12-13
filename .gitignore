@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.log
+.env*
+credentials*
+spikes/webkit/
+test/pixel/out/

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Strict policy: no inline script or style, no eval, Trusted Types enforced. The chart must run unchanged. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ws://localhost:5173 ws://127.0.0.1:5173; img-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<title>LeanChart · strict CSP + Trusted Types</title>
+<link rel="stylesheet" href="csp.css">
+</head>
+<body>
+<p id="status">running under a strict CSP…</p>
+<div id="chart"></div>
+<script src="../dist/leanchart.iife.min.js"></script>
+<script src="csp.js"></script>
+</body>
+</html>

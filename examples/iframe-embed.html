@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeanChart · embed (inside the iframe / WebView)</title>
+<style>html,body,#chart{margin:0;height:100%}</style>
+</head>
+<body>
+<div id="chart"></div>
+<script src="../dist/leanchart.iife.min.js"></script>
+<script>
+  // The embedded page owns no data. The host drives it with JSON messages (the same shape a
+  // Flutter webview_flutter or native WebView would send). Only the listed origin is accepted.
+  const chart = LeanChart.createChart(document.getElementById('chart'), { timeframe: '1m' });
+  LeanChart.attachBridge(chart, { allowedOrigins: [location.origin] });
+  parent.postMessage({ v: 1, ev: 'ready' }, location.origin);
+</script>
+</body>
+</html>

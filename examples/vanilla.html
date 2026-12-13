@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeanChart · plain script tag</title>
+<style>body{margin:0;font:14px system-ui,sans-serif} #chart{height:70vh;margin:16px;border:1px solid #E3E7EC;border-radius:8px}</style>
+</head>
+<body>
+<div id="chart"></div>
+<!-- One file, no build step: the IIFE bundle exposes window.LeanChart -->
+<script src="../dist/leanchart.iife.min.js"></script>
+<script>
+  const MIN = 60000;
+  const chart = LeanChart.createChart(document.getElementById('chart'), { timeframe: '1m', symbol: 'BTCUSD' });
+  const series = chart.addSeries({ type: 'candles' });
+
+  // 1. history
+  fetch('/api/klines?symbol=BTCUSD&limit=1000').then((r) => r.json()).then((bars) => series.setHistory(bars));
+
+  // 2. live: one event per message; order, duplicates and late finals are the chart's job
+  const ws = new WebSocket(`ws://${location.host}/ws?symbols=BTCUSD`);
+  ws.onmessage = (m) => {
+    const x = JSON.parse(m.data);
+    if (x.e === 'hb') return chart.heartbeat();
+    if (x.e === 'kline') series.push({ ...x.k, eventTime: x.E, final: x.k.x });
+  };
+  ws.onclose = () => chart.setFeedStatus('down');
+
+  // 3. holes found in the live feed: fetch exactly those ranges
+  chart.on('gap', ({ ranges }) => ranges.forEach((r) =>
+    fetch(`/api/klines?symbol=BTCUSD&from=${r.from}&to=${r.to}`).then((x) => x.json())
+      .then((bars) => series.setHistory(bars, { mode: 'merge', authoritative: true, range: r }))));
+
+  // 4. teardown (e.g. on route change)
+  window.addEventListener('pagehide', () => { ws.close(); chart.destroy(); });
+</script>
+</body>
+</html>

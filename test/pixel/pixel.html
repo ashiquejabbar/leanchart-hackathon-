@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LeanChart pixel scenes</title>
+<style>body{margin:0;background:#fff} .stage{width:640px;height:360px;position:relative}</style>
+</head>
+<body>
+<div id="stage" class="stage"></div>
+<script src="../../dist/leanchart.iife.min.js"></script>
+<script>
+// Deterministic scenes for pixel diffs (Tier 2): fixed data, fixed size, UTC, en-US, no live feed.
+// run-pixel.mjs renders each scene in real browsers and compares it with test/pixel/golden/.
+const MIN = 60000, T0 = Date.UTC(2026, 0, 5, 9, 0);
+const bars = (n, skip = () => false) => {
+  const out = [];
+  for (let m = 0; m < n; m++) {
+    if (skip(m)) continue;
+    const p = 100 + Math.sin(m / 6) * 2 + m * 0.02, c = p + Math.cos(m * 1.3) * 0.5;
+    out.push({ t: T0 + m * MIN, o: p, h: Math.max(p, c) + 0.3 + (m % 4) * 0.05, l: Math.min(p, c) - 0.25, c, v: 10 + (m % 6) * 3 });
+  }
+  return out;
+};
+const SCENES = {
+  'light-gap-clip-inspector': (el) => {
+    const ch = LeanChart.createChart(el, { width: 640, height: 360, timeZone: 'UTC', locale: 'en-US', symbol: 'TEST' });
+    const s = ch.addSeries({ type: 'candles', emptyIntervals: 'gap' });
+    const b = bars(90, (m) => m >= 40 && m < 44);
+    b[60] = { ...b[60], h: b[60].h + 25 };                       // a bad tick: robust scale clips it
+    s.setHistory(b);
+    ch.setMeasure({ from: T0 + 62 * MIN, to: T0 + 75 * MIN });
+    return ch;
+  },
+  'dark-cvd-filled-line': (el) => {
+    const ch = LeanChart.createChart(el, { width: 640, height: 360, timeZone: 'UTC', locale: 'en-US', symbol: 'TEST', theme: 'dark', palette: 'cvd', candleStyle: 'filled' });
+    const s = ch.addSeries({ type: 'candles' });
+    const b = bars(120);
+    s.setHistory(b);
+    const l = ch.addSeries({ id: 'sma', type: 'line', color: '#F0A73A' });
+    l.setHistory(b.map((x, i) => ({ t: x.t, v: b.slice(Math.max(0, i - 9), i + 1).reduce((a, y) => a + y.c, 0) / Math.min(10, i + 1) })));
+    return ch;
+  },
+  'narrow-inspector': (el) => {
+    el.style.width = '360px'; el.style.height = '480px';
+    const ch = LeanChart.createChart(el, { width: 360, height: 480, timeZone: 'UTC', locale: 'en-US', symbol: 'TEST' });
+    ch.addSeries({ type: 'candles' }).setHistory(bars(60));
+    ch.setMeasure({ from: T0 + 40 * MIN, to: T0 + 55 * MIN });
+    return ch;
+  },
+  'empty': (el) => {
+    const ch = LeanChart.createChart(el, { width: 640, height: 360, timeZone: 'UTC', locale: 'en-US', symbol: 'TEST' });
+    ch.addSeries({ type: 'candles' }).setHistory([]);
+    return ch;
+  },
+  'error': (el) => {
+    const ch = LeanChart.createChart(el, { width: 640, height: 360, timeZone: 'UTC', locale: 'en-US', symbol: 'TEST' });
+    ch.addSeries({ type: 'candles' });
+    ch.setError({ message: 'History request failed (HTTP 503)', retry: () => {} });
+    return ch;
+  },
+};
+const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+let current = null;
+window.sceneNames = Object.keys(SCENES);
+/** Renders a scene and returns the two canvases composited, as a PNG data URL. */
+window.renderScene = async (name) => {
+  if (current) current.destroy();
+  const el = document.getElementById('stage');
+  el.style.width = '640px'; el.style.height = '360px';
+  current = SCENES[name](el);
+  await frame();
+  const [a, b] = el.querySelectorAll('canvas');
+  const out = document.createElement('canvas');
+  out.width = a.width; out.height = a.height;
+  const g = out.getContext('2d');
+  g.drawImage(a, 0, 0); g.drawImage(b, 0, 0);
+  return out.toDataURL('image/png');
+};
+/** Per-pixel compare: a channel difference above `tol` marks the pixel changed. */
+window.comparePng = async (actualUrl, goldenUrl, tol = 24) => {
+  const load = (u) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = u; });
+  const [A, G] = await Promise.all([load(actualUrl), load(goldenUrl)]);
+  if (A.width !== G.width || A.height !== G.height) return { sizeMismatch: [A.width, A.height, G.width, G.height] };
+  const px = (img) => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0); return [c, g, g.getImageData(0, 0, c.width, c.height)]; };
+  const [, , a] = px(A); const [dc, dg, gd] = px(G);
+  let changed = 0;
+  const diff = dg.createImageData(a.width, a.height);
+  for (let i = 0; i < a.data.length; i += 4) {
+    const d = Math.max(Math.abs(a.data[i] - gd.data[i]), Math.abs(a.data[i + 1] - gd.data[i + 1]), Math.abs(a.data[i + 2] - gd.data[i + 2]));
+    if (d > tol) { changed++; diff.data[i] = 255; diff.data[i + 3] = 255; } else { diff.data[i] = diff.data[i + 1] = diff.data[i + 2] = 255 - (255 - a.data[i]) / 4; diff.data[i + 3] = 255; }
+  }
+  dg.putImageData(diff, 0, 0);
+  return { changed, total: a.width * a.height, diffUrl: dc.toDataURL('image/png') };
+};
+</script>
+</body>
+</html>

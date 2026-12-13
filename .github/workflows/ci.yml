@@ -1,0 +1,52 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Full project, then the portability gate: src/core must compile with lib ES2022 only (no DOM, no Node).
+      - run: npx tsc -p tsconfig.json
+      - run: npx tsc -p tsconfig.core.json
+      - run: npm test
+      - run: node build.mjs
+      # The conformance file must be committed in sync with the reference core.
+      - run: node fixtures/generate.ts && git diff --exit-code fixtures/conformance.json
+
+  # Real engines: WebKit (the engine behind Safari) and Chromium. Pixel goldens are per OS; on the first
+  # Linux run they are written (reported NEW) and uploaded, to be reviewed and committed.
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps webkit chromium
+      - run: node build.mjs
+      - run: node demo/server.mjs &
+      # wait for the server without pulling another package
+      - run: node -e "const t=Date.now();(async function f(){try{await fetch('http://localhost:5173/demo/')}catch{if(Date.now()-t<30000)return setTimeout(f,500);process.exit(1)}})()"
+      - run: node spikes/webkit-check.mjs
+      - run: node spikes/inspector-check.mjs
+      - run: node test/pixel/run-pixel.mjs
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pixel-results
+          path: |
+            test/pixel/out/
+            test/pixel/golden/linux-*/
+            spikes/webkit/

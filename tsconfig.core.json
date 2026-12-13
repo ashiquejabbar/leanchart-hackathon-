@@ -1,0 +1,17 @@
+{
+  "//": "Portability gate (C11, C28): the core must compile with NO DOM and NO Node types. Any window/document/canvas reference fails CI.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022"],
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/core"]
+}
