@@ -201,7 +201,7 @@ const log = (msg: string, cls = '') => {
   row.className = cls;
   const t = document.createElement('time');
   t.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  row.append(t, msg);
+  row.append(t, ' ', msg);
   el.prepend(row);
   while (el.childElementCount > 60) el.lastElementChild!.remove();
 };

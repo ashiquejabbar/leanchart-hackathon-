@@ -33,7 +33,7 @@ console.log(`WebKit ${browser.version()}`);
     return { w: c.width, h: c.height, colours: colours.size };
   });
   check('demo renders candles (canvas has content)', pixels.colours > 20, `${pixels.w}x${pixels.h}, ${pixels.colours} distinct colours sampled`);
-  const bars = await page.evaluate(() => document.getElementById('hud').innerText.match(/bars stored\s+([\d,]+)/)?.[1]);
+  const bars = await page.evaluate(() => [...document.querySelectorAll('#hud div')].find((d) => d.children[0]?.textContent === 'bars stored')?.children[1]?.textContent);
   check('5,000 bars of history loaded', Number(bars?.replace(/,/g, '')) >= 4900, `${bars} stored`);
   await shot(page, 'demo.png');
 
