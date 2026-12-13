@@ -41,11 +41,12 @@ await p.screenshot({ path: OUT + 'twelvedata-btc.png' });
 await p.click('#pick-btn'); await p.click('[role=option][data-key="TD:AAPL"]');
 await p.waitForFunction(() => /loading AAPL[\s\S]*?(history: \d+ bars)/.test(document.getElementById('log').innerText) || /history: \d+ bars[\s\S]*loading AAPL/.test(document.getElementById('log').innerText), null, { timeout: 30000 });
 await p.waitForTimeout(1500);
-// Holidays are not in the calendar yet (Tier 3): Thanksgiving shows as missing until the backfill
-// answers 'nothing there', which confirms it empty. Nights and weekends never count at all.
+// NYSE holidays and early closes are in the us-equities calendar: Thanksgiving and the half day after it
+// are closed time, so nothing is missing from the first frame (before, they showed as gaps until backfill).
 const g0 = await hud('gaps open');
-const confirmed = await p.waitForFunction(() => [...document.querySelectorAll('#hud div')].find((d) => d.children[0]?.textContent.startsWith('gaps open'))?.children[1]?.textContent === '0', null, { timeout: 45000 }).then(() => true, () => false);
-check('AAPL: nights/weekends are not gaps; holiday holes get confirmed empty by backfill', confirmed, `open gaps ${g0} at load -> ${await hud('gaps open')}`);
+await p.waitForTimeout(8000);
+const g1 = await hud('gaps open');
+check('AAPL: nights, weekends and NYSE holidays are not gaps, from the first frame', g0 === '0' && g1 === '0', `open gaps ${g0} at load, ${g1} after 8 s`);
 await p.click('[data-tf="15m"]'); await p.waitForTimeout(800);
 await p.screenshot({ path: OUT + 'twelvedata-aapl-15m.png' });
 check(`API key never reached the browser`, leaked === 0, `${scanned} responses and frames scanned`);

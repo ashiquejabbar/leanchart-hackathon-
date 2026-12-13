@@ -22,6 +22,10 @@ export interface SessionCalendarOptions {
   /** IANA zone such as 'America/New_York'. Default 'UTC'. */
   timeZone?: string;
   sessions: SessionSpec[];
+  /** Local dates 'YYYY-MM-DD' with no session at all (exchange holidays). Sessions OPENING on that date are dropped. */
+  holidays?: string[];
+  /** Local date 'YYYY-MM-DD' -> early close 'HH:MM' (e.g. the day after Thanksgiving closes at 13:00). */
+  earlyCloses?: Record<string, string>;
 }
 
 export interface SessionCalendar extends Calendar {
@@ -69,6 +73,14 @@ export function sessionCalendar(o: SessionCalendarOptions): SessionCalendar {
     if (!s.days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) throw new Error('[E_SESSION] days are 0..6 (Sunday..Saturday)');
     return { days: new Set(s.days), open, dur };
   });
+  const isDate = (d: string) => { const t = Date.parse(d + 'T00:00:00Z'); return /^\d{4}-\d{2}-\d{2}$/.test(d) && Number.isFinite(t) && new Date(t).toISOString().startsWith(d); };
+  const holidays = new Set<string>();
+  for (const d of o.holidays ?? []) { if (!isDate(d)) throw new Error(`[E_SESSION] Bad holiday '${d}', expected YYYY-MM-DD`); holidays.add(d); }
+  const early = new Map<string, number>();
+  for (const [d, c] of Object.entries(o.earlyCloses ?? {})) {
+    if (!isDate(d)) throw new Error(`[E_SESSION] Bad early-close date '${d}', expected YYYY-MM-DD`);
+    early.set(d, hm(c));
+  }
   /** Local midnight (as a UTC-epoch number on the local wall clock) -> real instant. */
   const toUtc = (localMs: number): Ms => {
     let t = localMs - offset(localMs);
@@ -79,7 +91,15 @@ export function sessionCalendar(o: SessionCalendarOptions): SessionCalendar {
   /** Sessions opening on the local day whose midnight is localDay (wall-clock ms). */
   const opensOn = (localDay: number): Array<{ start: Ms; end: Ms }> => {
     const wd = new Date(localDay).getUTCDay(), out: Array<{ start: Ms; end: Ms }> = [];
-    for (const s of specs) if (s.days.has(wd)) { const start = toUtc(localDay + s.open); out.push({ start, end: start + s.dur }); }
+    const date = new Date(localDay).toISOString().slice(0, 10);
+    if (holidays.has(date)) return out;                                   // closed all day: no slots, no gaps
+    const ec = early.get(date);
+    for (const s of specs) if (s.days.has(wd)) {
+      const start = toUtc(localDay + s.open);
+      let end = start + s.dur;
+      if (ec !== undefined && ec > s.open) end = Math.min(end, toUtc(localDay + ec));   // half day
+      out.push({ start, end });
+    }
     return out.sort((a, b) => a.start - b.start);
   };
   const localDayOf = (t: Ms) => Math.floor((t + offset(t)) / DAY) * DAY;
@@ -141,7 +161,10 @@ export function sessionCalendar(o: SessionCalendarOptions): SessionCalendar {
       const ref = Date.UTC(2024, 0, 7);  // a plain week (no DST change in most zones)
       let n = 0;
       for (let s = nextSession(ref - 1); s.start < ref + 7 * DAY; s = nextSession(s.start)) n += intraday(tf) ? Math.ceil((s.end - s.start) / tfMs(tf)) : 1;
-      return n * (365.25 / 7);
+      // listed holidays take whole sessions out of the average year (NYSE: about 252 trading days, not 261)
+      const years = new Set([...holidays].map((d) => d.slice(0, 4))).size;
+      const perSession = intraday(tf) ? Math.ceil(specs[0].dur / tfMs(tf)) : 1;
+      return n * (365.25 / 7) - (years ? (holidays.size / years) * perSession : 0);
     },
   };
   return Object.freeze(cal);
@@ -150,5 +173,19 @@ export function sessionCalendar(o: SessionCalendarOptions): SessionCalendar {
 /** FX: Sunday 22:00 UTC to Friday 22:00 UTC, five 24-hour sessions (one 1D bar each). */
 export const fx24x5 = (): SessionCalendar => sessionCalendar({ id: 'fx-24x5', timeZone: 'UTC', sessions: [{ days: [0, 1, 2, 3, 4], open: '22:00', close: '22:00' }] });
 
-/** US equities regular hours: 09:30-16:00 New York, Monday to Friday (holidays: Tier 3). */
-export const usEquities = (): SessionCalendar => sessionCalendar({ id: 'us-equities', timeZone: 'America/New_York', sessions: [{ days: [1, 2, 3, 4, 5], open: '09:30', close: '16:00' }] });
+/**
+ * NYSE holidays and 13:00 early closes, as published by NYSE Group on 23 Dec 2025 (2026-2028 calendar).
+ * Only verified years are listed: a date outside them shows as missing until backfill confirms it empty,
+ * which is honest rather than guessed. Extend the lists when the exchange publishes a new year.
+ */
+export const NYSE_HOLIDAYS: readonly string[] = Object.freeze([
+  '2026-01-01', '2026-01-19', '2026-02-16', '2026-04-03', '2026-05-25', '2026-06-19', '2026-07-03', '2026-09-07', '2026-11-26', '2026-12-25',
+  '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31', '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24',
+]);
+export const NYSE_EARLY_CLOSES: Readonly<Record<string, string>> = Object.freeze({ '2026-11-27': '13:00', '2026-12-24': '13:00', '2027-11-26': '13:00' });
+
+/** US equities regular hours: 09:30-16:00 New York, Monday to Friday, NYSE holidays and early closes. */
+export const usEquities = (): SessionCalendar => sessionCalendar({
+  id: 'us-equities', timeZone: 'America/New_York', sessions: [{ days: [1, 2, 3, 4, 5], open: '09:30', close: '16:00' }],
+  holidays: [...NYSE_HOLIDAYS], earlyCloses: { ...NYSE_EARLY_CLOSES },
+});

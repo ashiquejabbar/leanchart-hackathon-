@@ -50,7 +50,7 @@ export interface Frame {
   axisW: number; timeH: number;
   theme: Theme;
   hollowUp: boolean;
-  tf: Timeframe; tfMs: number; symbol: string; watermark: string;
+  tf: Timeframe; tfMs: number; symbol: string; watermark: string; inspectorPanel: boolean;
   times: Float64Array; L: number; i0: number; i1: number; view: TimeView;
   price: PriceRange | null; clipT: number; volMax: number; decimals: number;
   series: readonly FrameSeries[]; main: FrameSeries | null;
@@ -463,7 +463,7 @@ export function buildOverlay(dl: DisplayList, f: Frame, hits: Hit[]): void {
   }
   const legendH = legend(dl, f, slot);
   measureButton(dl, f, hits);
-  if (f.inspect?.stats) measurePanel(dl, f, f.inspect.stats, legendH, hits);
+  if (f.inspect?.stats && f.inspectorPanel) measurePanel(dl, f, f.inspect.stats, legendH, hits);
   if (f.crosshair?.touch && slot >= 0 && !f.measureArmed) measureChip(dl, f, x0(f, slot), f.crosshair.y, hits);
   if (!f.atLive) pill(dl, f, hits);
   if (f.help) helpSheet(dl, f);

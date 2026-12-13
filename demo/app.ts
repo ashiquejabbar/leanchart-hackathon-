@@ -81,7 +81,7 @@ const SOURCES: Record<string, Source> = {
   // real market data first
   'TD:BTC/USD': twelve('BTC/USD', 'BTC/USD', 'Real data from Twelve Data. Live price ticks build the forming bar; each closed minute is checked against the official bar (gap events, reason verify).'),
   'TD:ETH/USD': twelve('ETH/USD', 'ETH/USD', 'Real data from Twelve Data, price ticks only (no volume for crypto).'),
-  'TD:AAPL': twelve('AAPL', 'AAPL', 'Real NASDAQ data on the us-equities session calendar: nights and weekends take no room and are not gaps. Live ticks only during 09:30-16:00 New York.', { volume: true, calendar: 'us-equities' }),
+  'TD:AAPL': twelve('AAPL', 'AAPL', 'Real NASDAQ data on the us-equities calendar: nights, weekends and NYSE holidays (Thanksgiving, the 13:00 half day after it) take no room and are not gaps. Live ticks only during market hours, New York time.', { volume: true, calendar: 'us-equities' }),
   BINANCE: binance,
   // the simulated exchange: deterministic, and the admin buttons (bad tick, correction, outage) work on it
   BTCUSD: mock('BTCUSD', 'gap', 'Simulated 24/7 market. Includes a 40-minute exchange maintenance window 2 days ago (confirmed empty).'),
@@ -213,6 +213,14 @@ function mountChart(): void {
     calendar: calendarOf(source) ?? '24/7',
     timeframe: '1m', baseTimeframe: '1m', symbol: source.symbol, debug: true,
     theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light', staleAfterMs: 6000,
+    // beside the chart the sidebar shows the stats, so the chart stays clear; stacked, the chart shows them
+    inspectorPanel: !SIDEBAR.matches,
+  });
+  chart.on('rangeSelect', (r) => {
+    // a finished measure brings its numbers into view (desktop: they live only in the sidebar)
+    if (r && SIDEBAR.matches && !wasSelected) showTab('tab-analysis');
+    wasSelected = !!r;
+    analysis(true);
   });
   chart.on('gap', ({ ranges, reason, attempt }) => {
     log(`gap event: ${ranges.length} range(s), ${reason}${attempt ? `, retry ${attempt}` : ''} → backfilling`, 'warn');
@@ -469,6 +477,68 @@ function faults(): void {
   $('dot-faults').hidden = !(down > 0 || historyUntil > now);
 }
 
+// ------------------------------------------------------------------ analysis tab: the Range Inspector's numbers, host-rendered
+const SIDEBAR = matchMedia('(min-width: 1101px)');
+let wasSelected = false, anSig = '';
+let showTab: (id: string) => void = () => {};
+const decimalsOf = (xs: number[]) => {
+  let d = 0;
+  for (const x of xs) { const f = String(x).split('.')[1]; if (f) d = Math.max(d, f.length); }
+  return Math.min(5, Math.max(2, d));
+};
+function analysis(force = false): void {
+  if (!chart || !series) return;
+  const sel = chart.getMeasure();
+  const vr = sel ? null : chart.getVisibleRange();
+  const st = sel ?? (vr ? chart.rangeStats(vr) : null);
+  $('dot-analysis').hidden = !sel;
+  $('an-clear').hidden = !sel;
+  $('an-hint').hidden = !!sel;
+  const mode = $('an-mode');
+  mode.textContent = sel ? 'Selected range' : 'Visible range';
+  mode.className = sel ? 'sel' : '';
+  if (!st || st.bars === 0) { $('an-body').innerHTML = '<p class="an-hint">No bars in view yet.</p>'; $('an-span').textContent = ''; anSig = ''; return; }
+  const sig = `${st.from}|${st.to}|${st.bars}|${st.close}|${st.high}|${st.low}|${st.volume}|${st.missing}|${!!sel}`;
+  if (!force && sig === anSig) return;
+  anSig = sig;
+  const tail = series.getBars().slice(-60);
+  const dp = decimalsOf(tail.flatMap((b) => [b.o, b.c]));
+  const nf = new Intl.NumberFormat(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp, useGrouping: 'min2' as unknown as boolean });
+  const P = (v: number) => nf.format(v === 0 ? 0 : v);
+  const pct = (v: number, signed = true) => `${signed && v > 0 ? '+' : ''}${(Math.abs(v) < 0.005 ? 0 : v).toFixed(2)}%`;
+  const utc = $<HTMLInputElement>('utc').checked;
+  const tf = chart.getTimeframe();
+  const T = (t: number) => new Date(t).toLocaleString(undefined, { ...(st.to - st.from > 20 * 3600_000 ? { month: 'short', day: 'numeric' } : {}), hour: '2-digit', minute: '2-digit', ...(utc ? { timeZone: 'UTC' } : {}) });
+  const vol = (v: number) => (v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(2) + 'K' : v >= 100 ? v.toFixed(0) : v.toFixed(2));
+  const dir = st.change > 0 ? 'up' : st.change < 0 ? 'down' : '';
+  $('an-span').textContent = `${T(st.from)} – ${T(st.to)}${st.live ? ' · live' : ''}`;
+  const span = Math.max(1e-12, st.high - st.low);
+  const at = (v: number) => `${(((v - st.low) / span) * 100).toFixed(1)}%`;
+  const cells: Array<[string, string, string?]> = [
+    ['High', `${P(st.high)}<small>${T(st.highTime)}</small>`],
+    ['Low', `${P(st.low)}<small>${T(st.lowTime)}</small>`],
+    ['Max drawdown', pct(st.maxDrawdown * 100), st.maxDrawdown < 0 ? 'down' : ''],
+    ['Max run-up', pct(st.maxRunUp * 100), st.maxRunUp > 0 ? 'up' : ''],
+  ];
+  if (st.vwap !== null) cells.push(['VWAP <small>bar approx.</small>', P(st.vwap)]);
+  if (st.volume > 0) cells.push(['Volume', vol(st.volume)]);
+  if (st.volPerBar !== null) cells.push(['Realized vol', `${(st.volPerBar * 100).toFixed(2)}%<small>/ bar${st.volAnnual !== null ? ` · ${(st.volAnnual * 100).toFixed(0)}% / yr` : ''}</small>`]);
+  const ud = Math.max(1, st.up + st.down);
+  cells.push(['Up / down bars', `${st.up} / ${st.down}<div class="updown"><i style="width:${(st.up / ud) * 100}%"></i><i style="width:${(st.down / ud) * 100}%"></i></div>`]);
+  if (st.revised) cells.push(['Corrected bars', String(st.revised)]);
+  if (st.unconfirmed) cells.push(['Unconfirmed bars', String(st.unconfirmed), 'down']);
+  const missTxt = st.missing === 0 ? 'no bars missing' : `${st.missing} of ${st.slots} bars missing`;
+  $('an-body').innerHTML =
+    `<div class="an-hero"><div><b class="an-chg ${dir}">${pct(st.changePct)}</b>` +
+    `<span class="an-sub">${st.change > 0 ? '+' : ''}${P(st.change)} · ${P(st.open)} → ${P(st.close)}</span></div>` +
+    `<span class="chip">${st.bars.toLocaleString()} bars · ${tf}</span></div>` +
+    `<div class="an-meter" title="Where open (small) and close (large) sit between the range low and high">` +
+    `<div class="track"><i class="mk open" style="left:${at(st.open)}"></i><i class="mk" style="left:${at(st.close)}"></i></div>` +
+    `<div class="ends"><span>low <b>${P(st.low)}</b></span><span>high <b>${P(st.high)}</b></span></div></div>` +
+    `<dl class="an-grid">${cells.map(([k, v, c]) => `<div><dt>${k}</dt><dd${c ? ` class="${c}"` : ''}>${v}</dd></div>`).join('')}</dl>` +
+    `<div class="an-q ${st.quality === 'complete' ? 'ok' : 'warn'}">${st.quality === 'complete' ? 'Complete data' : 'Incomplete data'} <span>· ${missTxt}</span></div>`;
+}
+
 // ------------------------------------------------------------------ HUD
 let lastFrames = 0, lastHud = performance.now();
 let longTasks = 0;
@@ -546,6 +616,7 @@ async function init(): Promise<void> {
     if (focus) t.focus();
     try { sessionStorage.setItem('lab-tab', t.id); } catch { /* private mode */ }
   };
+  showTab = (id) => { const t = tabs.find((x) => x.id === id); if (t) pick(t); };
   tabs.forEach((t, i) => {
     t.addEventListener('click', () => pick(t));
     t.addEventListener('keydown', (e) => {
@@ -555,6 +626,8 @@ async function init(): Promise<void> {
     });
   });
   try { const saved = sessionStorage.getItem('lab-tab'); const t = tabs.find((x) => x.id === saved); if (t) pick(t); } catch { /* private mode */ }
+  $('an-clear').addEventListener('click', () => chart.setMeasure(null));
+  SIDEBAR.addEventListener('change', () => chart.applyOptions({ inspectorPanel: !SIDEBAR.matches }));
   // the Display menu closes like a menu: outside click or Escape
   const menu = document.querySelector<HTMLDetailsElement>('details.menu')!;
   document.addEventListener('pointerdown', (e) => { if (menu.open && !menu.contains(e.target as Node)) menu.open = false; });
@@ -567,7 +640,7 @@ async function init(): Promise<void> {
   });
   $('cvd').addEventListener('change', (e) => chart.applyOptions({ palette: (e.target as HTMLInputElement).checked ? 'cvd' : 'classic' }));
   $('filled').addEventListener('change', (e) => chart.applyOptions({ candleStyle: (e.target as HTMLInputElement).checked ? 'filled' : 'hollow' }));
-  $('utc').addEventListener('change', (e) => chart.applyOptions({ timeZone: (e.target as HTMLInputElement).checked ? 'UTC' : 'local' }));
+  $('utc').addEventListener('change', (e) => { chart.applyOptions({ timeZone: (e.target as HTMLInputElement).checked ? 'UTC' : 'local' }); analysis(true); });
   $('wm').addEventListener('change', (e) => chart.applyOptions({ watermark: (e.target as HTMLInputElement).checked ? 'viewer: demo-user-4821' : '' }));
   $('sma').addEventListener('change', (e) => { if ((e.target as HTMLInputElement).checked) addSma(); else { sma?.remove(); sma = null; } });
 
@@ -639,7 +712,7 @@ async function init(): Promise<void> {
     chart.setError({ message: 'History service unavailable (simulated)', retry: () => { chart.setError(null); log('retry pressed: error cleared', 'ok'); } });
     log('error overlay shown over the dimmed chart: press Retry on the chart to clear it', 'warn');
   });
-  setInterval(() => { hud(); faults(); }, 500);
+  setInterval(() => { hud(); faults(); analysis(); }, 500);
   start(first);
 }
 

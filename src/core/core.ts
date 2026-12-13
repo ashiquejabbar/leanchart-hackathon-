@@ -56,6 +56,9 @@ export interface CoreOptions {
   symbol: string;
   /** Optional per-user watermark text drawn faintly behind the data (§13.1). Empty = none. */
   watermark: string;
+  /** Draw the Range Inspector's stats panel on the chart. A host that shows the stats in its own UI
+   *  (from the 'rangeSelect' event) turns it off; the selected band and its handles stay. Default true. */
+  inspectorPanel: boolean;
   priceMode: PriceMode;
   robustK: number;
   staleAfterMs: number;
@@ -213,7 +216,7 @@ export class ChartCore {
     this.#p = platform;
     const o: CoreOptions = {
       width: 800, height: 400, dpr: 1, timeframe: '1m', baseTimeframe: '1m', calendar: continuousCalendar,
-      theme: LIGHT, hollowUp: true, timeZone: 'local', symbol: '', watermark: '', priceMode: 'robust', robustK: 6,
+      theme: LIGHT, hollowUp: true, timeZone: 'local', symbol: '', watermark: '', inspectorPanel: true, priceMode: 'robust', robustK: 6,
       staleAfterMs: 10_000, maxBars: 50_000, maxBarsPerRequest: 1000, ...opts,
     };
     if (!isTimeframe(o.timeframe) || !isTimeframe(o.baseTimeframe)) throw codeError('E_TIMEFRAME', 'Unsupported timeframe');
@@ -826,7 +829,7 @@ export class ChartCore {
 
     this.#frame = {
       dpr: o.dpr, width: o.width, height: o.height, plotW, plotH, axisW: this.#axisW, timeH: TIME_AXIS_H,
-      theme: o.theme, hollowUp: o.hollowUp, tf, tfMs: tfm, symbol: o.symbol, watermark: o.watermark,
+      theme: o.theme, hollowUp: o.hollowUp, tf, tfMs: tfm, symbol: o.symbol, watermark: o.watermark, inspectorPanel: o.inspectorPanel,
       times: this.index.times, L, i0, i1, view: tv,
       price, clipT, volMax: withVol ? volMax : 0, decimals,
       series: visible.map((s, k): FrameSeries => ({

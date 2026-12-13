@@ -186,3 +186,22 @@ test('gestures: Shift+drag and the armed Measure button measure; an edge press r
   g.down(P(100)); g.move(P(140)); g.up(P(140));
   assert.ok(log.includes('pan') && !log.some((e) => e.startsWith('m:')));
 });
+
+test('inspectorPanel: false hides only the stats panel; band, handles and stats stay', () => {
+  const core = createCore({ timeframe: '1m', baseTimeframe: '1m', width: 900, height: 400 });
+  const s = core.addSeries({ type: 'candles' });
+  core.setHistory(s, bars(300, T0));
+  core.buildScene();
+  core.setMeasure({ from: T0 + 200 * MIN, to: T0 + 249 * MIN });
+  const ids = () => new Set(core.buildScene().hits.map((h) => h.id));
+  let h = ids();
+  assert.ok(h.has('measure-close'), 'panel (with its close button) is drawn by default');
+  assert.ok(h.has('measure-a') && h.has('measure-b'));
+  core.setOptions({ inspectorPanel: false });
+  h = ids();
+  assert.ok(!h.has('measure-close'), 'no panel');
+  assert.ok(h.has('measure-a') && h.has('measure-b'), 'the band keeps its drag handles');
+  assert.equal(core.getMeasure()?.bars, 50, 'stats are still there for the host');
+  core.setOptions({ inspectorPanel: true });
+  assert.ok(ids().has('measure-close'), 'and it comes back');
+});

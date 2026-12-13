@@ -23,7 +23,9 @@ test('US equities: Friday close to Monday open is not missing data; DST is follo
   assert.equal(c.missingSlots(ny('2026-03-10T10:00:00-04:00'), ny('2026-03-10T10:05:00-04:00'), '1m'), 4);
   assert.equal(c.missingSlots(ny('2026-03-10T15:57:00-04:00'), ny('2026-03-11T09:32:00-04:00'), '1m'), 2 + 2);
   assert.equal(c.missingSlots(ny('2026-03-09T09:30:00-04:00'), ny('2026-03-12T09:30:00-04:00'), '1D'), 2);
-  assert.ok(Math.abs(c.slotsPerYear('1D') - 260.9) < 1);
+  // without a holiday list a Mon-Fri calendar has 5 x 52.18 = 260.9 sessions a year
+  const plain = sessionCalendar({ timeZone: 'America/New_York', sessions: [{ days: [1, 2, 3, 4, 5], open: '09:30', close: '16:00' }] });
+  assert.ok(Math.abs(plain.slotsPerYear('1D') - 260.9) < 1);
 });
 
 test('FX 24x5: the weekend is closed, 1D bars start at 22:00 UTC', () => {
@@ -70,4 +72,48 @@ test('the last bar of a session closes at the session close, not at t + timefram
   core.setHistory(s, [{ t: ny('2026-03-02T14:30:00-05:00'), o: 1, h: 2, l: 0.5, c: 1.5, v: 1 }, { t: last, o: 1.5, h: 2, l: 1, c: 1.8, v: 1 }]);
   assert.ok(core.getBars(s).at(-1)!.flags & F_FINAL, 'closed at 16:00, half an hour before t + 1h');
   core.destroy();
+});
+
+test('NYSE holidays: Thanksgiving 2026 is closed, the next day closes at 13:00, and neither is missing data', () => {
+  const c = usEquities();
+  assert.equal(c.sessionAt(ny('2026-11-26T11:00:00-05:00')), null, 'Thanksgiving: no session');
+  // last 1m bar on Wednesday -> first bar on Friday, Thanksgiving skipped
+  assert.equal(c.next(ny('2026-11-25T15:59:00-05:00'), '1m'), ny('2026-11-27T09:30:00-05:00'));
+  // Friday half day: the 12:59 bar ends at 13:00, nothing after, then Monday
+  assert.equal(c.barEnd(ny('2026-11-27T12:59:00-05:00'), '1m'), ny('2026-11-27T13:00:00-05:00'));
+  assert.equal(c.sessionAt(ny('2026-11-27T13:30:00-05:00')), null);
+  assert.equal(c.next(ny('2026-11-27T12:59:00-05:00'), '1m'), ny('2026-11-30T09:30:00-05:00'));
+  // Wednesday's last bar to Friday's first, and Friday's last to Monday's first: zero missing slots
+  assert.equal(c.missingSlots(ny('2026-11-25T15:59:00-05:00'), ny('2026-11-27T09:30:00-05:00'), '1m'), 0);
+  assert.equal(c.missingSlots(ny('2026-11-27T12:59:00-05:00'), ny('2026-11-30T09:30:00-05:00'), '1m'), 0);
+  // ...while Friday's half day itself is real trading time: 210 open minutes are missing if skipped
+  assert.equal(c.missingSlots(ny('2026-11-25T15:59:00-05:00'), ny('2026-11-30T09:30:00-05:00'), '1m'), 210);
+  // daily bars: Wednesday -> Friday, and Friday's daily bar ends at the early close
+  assert.equal(c.next(ny('2026-11-25T09:30:00-05:00'), '1D'), ny('2026-11-27T09:30:00-05:00'));
+  assert.equal(c.barEnd(ny('2026-11-27T09:30:00-05:00'), '1D'), ny('2026-11-27T13:00:00-05:00'));
+  // Independence Day observed on Friday 3 July 2026 (the 4th is a Saturday)
+  assert.equal(c.next(ny('2026-07-02T15:59:00-04:00'), '1m'), ny('2026-07-06T09:30:00-04:00'));
+});
+
+test('holidays: about 252 trading days a year, and bad dates are refused', () => {
+  const d = usEquities().slotsPerYear('1D');
+  assert.ok(d > 248 && d < 254, `trading days per year ${d}`);
+  const base = { timeZone: 'America/New_York', sessions: [{ days: [1, 2, 3, 4, 5], open: '09:30', close: '16:00' }] };
+  assert.throws(() => sessionCalendar({ ...base, holidays: ['2026-13-01'] }), /E_SESSION/);
+  assert.throws(() => sessionCalendar({ ...base, holidays: ['26-11-26'] }), /E_SESSION/);
+  assert.throws(() => sessionCalendar({ ...base, earlyCloses: { '2026-11-27': '1pm' } }), /E_SESSION/);
+});
+
+test('holidays in the live path: a feed spanning Thanksgiving opens no gap', () => {
+  const core = createCore({ timeframe: '1m', baseTimeframe: '1m', width: 900, height: 400, calendar: usEquities() });
+  const s = core.addSeries({ type: 'candles', emptyIntervals: 'gap' });
+  const bar = (t: number) => ({ t, o: 100, h: 101, l: 99, c: 100, v: 1 });
+  const wed = ny('2026-11-25T15:50:00-05:00'), fri = ny('2026-11-27T09:30:00-05:00');
+  const rows = [];
+  for (let k = 0; k < 10; k++) rows.push(bar(wed + k * M));
+  for (let k = 0; k < 10; k++) rows.push(bar(fri + k * M));
+  core.setHistory(s, rows);
+  core.buildScene();
+  assert.equal(core.openGaps(s), 0, 'no false gap across the holiday and half day');
+  assert.equal(core.index.n, 20, 'and the closed time takes no room on the axis');
 });

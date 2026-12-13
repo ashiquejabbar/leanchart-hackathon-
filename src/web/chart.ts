@@ -43,6 +43,11 @@ export interface ChartOptions {
   calendar?: '24/7' | 'fx-24x5' | 'us-equities' | Calendar;
   /** Per-user watermark text drawn faintly behind the data, e.g. the viewer's account id. */
   watermark?: string;
+  /**
+   * Draw the Range Inspector's stats panel on the chart (default true). Set false when your app shows
+   * the stats itself from the 'rangeSelect' event; the selected band, its handles and Esc still work.
+   */
+  inspectorPanel?: boolean;
   priceMode?: PriceMode;
   robustK?: number;
   staleAfterMs?: number;
@@ -117,7 +122,7 @@ function css(el: HTMLElement, props: Record<string, string>): void {
   for (const k in props) st[k] = props[k];
 }
 
-const OPTION_KEYS: ReadonlyArray<keyof ChartOptions> = ['timeframe', 'baseTimeframe', 'theme', 'palette', 'candleStyle', 'timeZone', 'locale', 'symbol', 'watermark', 'calendar',
+const OPTION_KEYS: ReadonlyArray<keyof ChartOptions> = ['timeframe', 'baseTimeframe', 'theme', 'palette', 'candleStyle', 'timeZone', 'locale', 'symbol', 'watermark', 'inspectorPanel', 'calendar',
   'priceMode', 'robustK', 'staleAfterMs', 'maxBars', 'maxBarsPerRequest', 'wheelZoom', 'captureAllTouch', 'strict', 'debug', 'width', 'height'];
 
 /** Copies only known keys into a null-prototype object; __proto__ / constructor / prototype can never pass (S1). */
@@ -219,6 +224,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
     timeframe: tf, baseTimeframe: opts.baseTimeframe ?? tf, theme, hollowUp: opts.candleStyle !== 'filled',
     timeZone: opts.timeZone === 'UTC' ? 'UTC' : 'local', locale: opts.locale, symbol: typeof opts.symbol === 'string' ? opts.symbol.slice(0, 40) : '',
     watermark: typeof opts.watermark === 'string' ? opts.watermark.slice(0, 80) : '',
+    inspectorPanel: opts.inspectorPanel !== false,
     priceMode: opts.priceMode === 'auto' || opts.priceMode === 'manual' ? opts.priceMode : 'robust',
     robustK: num(opts.robustK, 6, 2, 50), staleAfterMs: num(opts.staleAfterMs, 10_000, 1000, 3_600_000),
     maxBars: num(opts.maxBars, 50_000, 1000, 5_000_000), maxBarsPerRequest: num(opts.maxBarsPerRequest, 1000, 10, 100_000),
@@ -553,6 +559,7 @@ export function createChart(container: HTMLElement, options: ChartOptions = {}):
         ...(p.timeZone ? { timeZone: p.timeZone === 'UTC' ? 'UTC' : 'local' } : {}),
         ...(p.symbol !== undefined ? { symbol: String(p.symbol).slice(0, 40) } : {}),
         ...(p.watermark !== undefined ? { watermark: String(p.watermark).slice(0, 80) } : {}),
+        ...(p.inspectorPanel !== undefined ? { inspectorPanel: p.inspectorPanel !== false } : {}),
         ...(p.priceMode ? { priceMode: p.priceMode } : {}),
         ...(p.robustK !== undefined ? { robustK: num(p.robustK, 6, 2, 50) } : {}),
         ...(p.staleAfterMs !== undefined ? { staleAfterMs: num(p.staleAfterMs, 10_000, 1000, 3_600_000) } : {}),

@@ -84,6 +84,7 @@ chart.destroy();                                              // removes every l
 | `setError({message, retry?} \| null)` | Error panel with an optional Retry button. There are also loading-skeleton and empty states |
 | `setVisibleRange`, `getVisibleRange`, `fitContent`, `scrollToLive`, `setPriceMode` | View control |
 | `resize(w?, h?)`, `applyOptions(patch)` | Size follows the container automatically (ResizeObserver, device-pixel exact) |
+| `inspectorPanel: false` (option) | Hide the Range Inspector's on-chart stats panel when your app shows the numbers itself from `rangeSelect`; the band, its handles and Esc keep working |
 | `on(event, fn)` returns `off` | `crosshair viewChange needHistory gap gapFilled revision stale feedStatus resume warning priceMode retry` |
 | `destroy()` | Idempotent; `chart.destroyed`; `debug.resources()` is all zeros afterwards |
 
@@ -183,7 +184,7 @@ lists every design error the build exposed and how it was fixed.
 
 - **Range Inspector:** Shift+drag, the ruler button, `M` + arrows, or (phone) long-press then *Measure from here*.
   The API is `chart.setMeasure(range)`, `getMeasure()` and `rangeStats(range)`, plus the `rangeSelect` event.
-- **Session calendars:** `createChart(el, { calendar: 'us-equities' | 'fx-24x5' | sessionCalendar({...}) })`.
+- **Session calendars:** `createChart(el, { calendar: 'us-equities' | 'fx-24x5' | sessionCalendar({...}) })`. `us-equities` includes the published NYSE holidays and 13:00 early closes (2026-2027, `NYSE_HOLIDAYS` / `NYSE_EARLY_CLOSES`); custom calendars take `holidays: ['YYYY-MM-DD']` and `earlyCloses: { 'YYYY-MM-DD': 'HH:MM' }`.
 - **Keyboard:** `?` opens the shortcut sheet; the first keyboard focus shows a hint. The range result is announced.
 - **Infinite history:** `needHistory` with a static loading strip at the left edge.
 - **Tests:** 75 Node tests, including the real-feed replay. Browser tests run with `npm run test:browser`:

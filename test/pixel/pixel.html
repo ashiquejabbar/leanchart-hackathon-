@@ -47,6 +47,12 @@ const SCENES = {
     ch.setMeasure({ from: T0 + 40 * MIN, to: T0 + 55 * MIN });
     return ch;
   },
+  'inspector-host-panel': (el) => {                              // inspectorPanel: false: band + handles only
+    const ch = LeanChart.createChart(el, { width: 640, height: 360, timeZone: 'UTC', locale: 'en-US', symbol: 'TEST', inspectorPanel: false });
+    ch.addSeries({ type: 'candles' }).setHistory(bars(90));
+    ch.setMeasure({ from: T0 + 30 * MIN, to: T0 + 55 * MIN });
+    return ch;
+  },
   'empty': (el) => {
     const ch = LeanChart.createChart(el, { width: 640, height: 360, timeZone: 'UTC', locale: 'en-US', symbol: 'TEST' });
     ch.addSeries({ type: 'candles' }).setHistory([]);
